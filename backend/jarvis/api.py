@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -18,6 +19,7 @@ from uuid import uuid4
 
 from fastapi import (
     APIRouter,
+    Depends,
     FastAPI,
     HTTPException,
     Request,
@@ -28,6 +30,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import RequestResponseEndpoint
+from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
 from . import __version__
@@ -92,6 +95,18 @@ def create_app(
     registry = ProviderRegistry(providers) if providers is not None else build_registry(settings)
     router = ModelRouter(registry, settings)
     bus = EventBus()
+    client_token = settings.client_token
+
+    def client_token_ok(connection: HTTPConnection) -> bool:
+        """True when no token is configured (local dev) or the bearer token matches."""
+        if client_token is None:
+            return True
+        scheme, _, value = connection.headers.get("authorization", "").partition(" ")
+        return scheme.lower() == "bearer" and secrets.compare_digest(value.strip(), client_token)
+
+    def require_client(request: Request) -> None:
+        if not client_token_ok(request):
+            raise ApiError("unauthorized", "missing or invalid client token", 401)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -129,11 +144,11 @@ def create_app(
             "event_subscribers": bus.subscriber_count,
         }
 
-    @app.get("/providers", response_model=list[ProviderOut])
+    @app.get("/providers", response_model=list[ProviderOut], dependencies=[Depends(require_client)])
     async def list_providers() -> list[ProviderOut]:
         return [ProviderOut(name=p.name, models=p.models()) for p in registry.all()]
 
-    @app.post("/chat", response_model=ChatOut)
+    @app.post("/chat", response_model=ChatOut, dependencies=[Depends(require_client)])
     async def chat(body: ChatIn) -> ChatOut:
         if len(registry) == 0:
             raise HTTPException(status_code=503, detail="no model providers are configured")
@@ -177,6 +192,9 @@ def create_app(
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket) -> None:
+        if not client_token_ok(websocket):
+            await websocket.close(code=4401)
+            return
         await websocket.accept()
         async with bus.subscribe() as queue:
             try:
@@ -213,11 +231,11 @@ def create_app(
             },
         }
 
-    @v1.get("/providers")
+    @v1.get("/providers", dependencies=[Depends(require_client)])
     async def v1_providers() -> list[ProviderDescriptor]:
         return [provider.descriptor() for provider in registry.all()]
 
-    @v1.get("/models")
+    @v1.get("/models", dependencies=[Depends(require_client)])
     async def v1_models(provider_id: str | None = None) -> list[dict[str, Any]]:
         if provider_id is None:
             providers = registry.all()
@@ -241,4 +259,6 @@ def create_app(
 
 
 app = create_app()
+
+
 

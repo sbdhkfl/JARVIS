@@ -2,6 +2,26 @@
 
 Newest first. Every entry: what changed, why, files, verification.
 
+## 2026-12-12 (later still) — caller auth (T-103)
+
+**What changed.** Static bearer client token, the mechanism `docs/architecture/README.md`
+already sanctions ("per-install client token for privileged routes").
+
+- `JARVIS_CLIENT_TOKEN` (≥32 chars, validated at startup) is required on `/chat`,
+  `/providers`, `/api/v1/providers`, `/api/v1/models` and `/ws/events` (close code 4401).
+- `/health` and `/api/v1/health` remain unauthenticated for liveness checks and carry no secrets.
+- Comparison is constant-time (`secrets.compare_digest`); the token is never logged or echoed.
+- 401 uses the v1 envelope on `/api/v1` and keeps `{"detail": ...}` on legacy routes.
+- With no token configured the API stays open on loopback (documented dev mode); a pairing flow
+  that makes a token mandatory is tracked as T-117.
+
+**Files:** `backend/jarvis/{config,api,errors}.py`, `backend/tests/test_auth.py`,
+`backend/tests/test_config.py`.
+
+**Verification:** 105 tests pass; ruff/mypy clean; live TCP check — `/api/v1/health` 200 without
+a token, `/api/v1/providers` 401 without and 200 with, `/chat` returns the stub answer with the
+token. Still missing: rate limits, Host/Origin validation, pairing (T-117).
+
 ## 2026-12-12 (later) — API v1 foundation + architect review fixes (T-009, T-112, T-113, T-114)
 
 **Context.** The Chief Architect's specification set (`docs/architecture/`, `docs/api/v1.md`)

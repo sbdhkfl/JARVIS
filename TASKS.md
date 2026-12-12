@@ -31,7 +31,8 @@ Architect (DeepAI Code), `QA` = DeepSeek Harness. Statuses: `done`, `in-progress
 | --- | --- | --- | --- | --- | --- |
 | T-101 | Chat token streaming (SSE + WS) | LE | open | T-002, T-006 | adapter `stream()` yields deltas; events emitted per chunk; tests with mock transport |
 | T-102 | SQLite persistence: conversations, messages, facts | LE | open | T-006 | migrations run at startup; `/conversations` CRUD; survives restart; tests on a temp DB |
-| T-103 | API authentication + per-client rate limiting | LE | open | T-006 | bearer token required on non-health routes; token from env only; 401/429 tests |
+| T-103 | Bearer client-token auth for privileged routes | LE | done | T-006, T-009 | `JARVIS_CLIENT_TOKEN` (≥32 chars) required on `/chat`, `/providers`, `/api/v1/providers`, `/api/v1/models` and the WebSocket (close 4401); `/health` endpoints stay open; 401 envelope on v1, `detail` on legacy; token never echoed; 8 tests | `backend/jarvis/{config,api,errors}.py`, `backend/tests/test_auth.py` |
+| T-117 | Origin/Host validation, rate limits, pairing for non-loopback | LE | open | T-103 | DNS-rebinding/Host checks; per-client rate limiting; explicit pairing before any non-loopback bind | applies to `api.py`, new middleware |
 | T-104 | Anthropic + Gemini native adapters | LE | open | T-002 | both behind `Provider`; tool-use mapping documented; mock-transport tests |
 | T-105 | Routing by required capability | LE | open | T-009 | router can require a capability (e.g. `streaming`); refuses `false`/`null` with a clear unsupported/unknown error; metadata already exists (T-009) |
 | T-106 | React + TypeScript dashboard (chat + provider status + event log) | LE | open | T-006, T-101 | `npm run build` passes; Playwright test drives one real chat round-trip |

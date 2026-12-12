@@ -56,6 +56,16 @@ class Settings(BaseModel):
     providers: tuple[ProviderConfig, ...] = ()
     default_model: str | None = None
     request_timeout: float = Field(default=60.0, gt=0)
+    client_token: str | None = None
+
+    @field_validator("client_token")
+    @classmethod
+    def _token_strength(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value) < 32:
+            raise ValueError("JARVIS_CLIENT_TOKEN must be at least 32 characters")
+        return value
 
     @field_validator("providers")
     @classmethod
@@ -97,6 +107,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             providers=tuple(providers),
             default_model=(env.get("JARVIS_DEFAULT_MODEL") or "").strip() or None,
             request_timeout=timeout,
+            client_token=(env.get("JARVIS_CLIENT_TOKEN") or "").strip() or None,
         )
     except ValueError as exc:
         raise ConfigError(f"invalid configuration: {exc}") from exc

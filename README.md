@@ -21,7 +21,8 @@ provider registry, model routing, event bus and HTTP/WebSocket API. Everything e
 | Voice, vision, perception | not started |
 | Agents, tools, automation | not started |
 | React dashboard, Tauri shell | not started (Rust toolchain not installed on this machine) |
-| API authentication | not started — see [SECURITY_REVIEW.md](SECURITY_REVIEW.md) |
+| Bearer client-token auth for privileged routes | working when `JARVIS_CLIENT_TOKEN` is set; health stays open |
+| Origin/Host validation, rate limits, pairing | not started — see [SECURITY_REVIEW.md](SECURITY_REVIEW.md) |
 
 ## Requirements
 
@@ -59,6 +60,7 @@ All configuration is environment based; nothing is read from files, nothing is l
 | `JARVIS_PROVIDERS` | JSON array of `{"name", "base_url", "api_key"?, "models"?, "display_name"?, "capabilities"?}` |
 | `JARVIS_DEFAULT_MODEL` | Model used when a request omits `model`; `provider/model` or a bare name |
 | `JARVIS_REQUEST_TIMEOUT` | Per-request timeout in seconds (default `60`) |
+| `JARVIS_CLIENT_TOKEN` | Optional bearer token (≥32 chars) required on privileged routes; `/health` and `/api/v1/health` stay open |
 
 Base URLs must be plain `http(s)` endpoints: credentials in the URL, query strings, fragments
 and invalid ports are rejected. Per-model capabilities can be declared when you know more than
@@ -109,7 +111,7 @@ Legacy routes (unchanged, to be deprecated on a documented schedule):
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Current result and evidence: [TEST_REPORT.md](TEST_REPORT.md) (94 passing; ruff and mypy clean).
+Current result and evidence: [TEST_REPORT.md](TEST_REPORT.md) (105 passing; ruff and mypy clean).
 
 ## Documentation
 

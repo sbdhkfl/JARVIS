@@ -5,7 +5,7 @@ wish list. Items closed by the review are recorded in `IMPLEMENTATION_LOG.md`.
 
 | ID | Limitation | Impact | Planned fix |
 | --- | --- | --- | --- |
-| K-01 | No API authentication | Anyone who can reach the port can spend the user's provider credits | T-103 |
+| K-01 | Auth is opt-in (`JARVIS_CLIENT_TOKEN`); no rate limiting or Host/Origin checks | With the token unset, any local process can call `/chat` and spend credits; a browser page can reach the loopback API | T-117 (pairing, origin checks, rate limits) |
 | K-02 | No `/api/v1` run endpoints | The versioned surface can report status and models but cannot start a chat run; clients must still use legacy `/chat` | T-116 (`POST /runs`, `GET /runs/{id}`, SSE, cancel) |
 | K-03 | Chat is non-streaming | Responses arrive only when the provider finishes; poor UX for long answers and blocks early voice output | T-101 |
 | K-04 | No persistence | Conversations are stateless; nothing survives a restart | T-102 |

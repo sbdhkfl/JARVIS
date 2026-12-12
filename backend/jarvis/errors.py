@@ -88,6 +88,9 @@ def is_v1(request: Request) -> bool:
     return request.url.path.startswith(V1_PREFIX)
 
 async def api_error_handler(request: Request, exc: ApiError) -> Response:
+    if not is_v1(request):
+        # Legacy routes keep FastAPI's `{"detail": ...}` shape; only the text is sanitized.
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
     return JSONResponse(
         status_code=exc.status_code,
         content=envelope(request, exc.code, exc.message, exc.retryable),

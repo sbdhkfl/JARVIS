@@ -138,3 +138,15 @@ def test_provider_url_with_query_rejected() -> None:
     env = {"JARVIS_PROVIDERS": json.dumps([{"name": "p", "base_url": "https://x/v1?key=1"}])}
     with pytest.raises(ConfigError, match="query or fragment"):
         load_settings(env)
+
+def test_short_client_token_rejected() -> None:
+    with pytest.raises(ConfigError, match="at least 32 characters"):
+        load_settings({"JARVIS_CLIENT_TOKEN": "too-short"})
+
+
+def test_client_token_loaded_from_env() -> None:
+    assert load_settings({"JARVIS_CLIENT_TOKEN": "x" * 40}).client_token == "x" * 40
+
+
+def test_no_client_token_means_none() -> None:
+    assert load_settings({}).client_token is None

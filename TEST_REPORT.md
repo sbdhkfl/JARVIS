@@ -14,7 +14,7 @@ lacked dependencies; that note was accurate before the environment was created.
 ```
 
 ```
-94 passed, 1 warning in 1.56s
+105 passed, 1 warning in 1.86s
 ```
 
 The one warning comes from third-party code (`fastapi.testclient` importing
@@ -22,7 +22,8 @@ The one warning comes from third-party code (`fastapi.testclient` importing
 
 | File | Tests | Coverage focus |
 | --- | --- | --- |
-| `test_config.py` | 14 | env parsing, provider duplicates, bad JSON/type/scheme/port/credentials/query, timeouts, capability overrides |
+| `test_config.py` | 17 | env parsing, provider duplicates, bad JSON/type/scheme/port/credentials/query, timeouts, capability overrides, client-token strength |
+| `test_auth.py` | 8 | bearer token on privileged routes, 401 envelope vs legacy `detail` shape, health stays open, token never echoed, WebSocket close 4401 |
 | `test_urls.py` | 10 | base-URL hardening: credentials, query, fragment, missing host, invalid port, IPv6 host rendering |
 | `test_capabilities.py` | 8 | adapter-static defaults, user-override provenance, config validation errors |
 | `test_events.py` | 6 | fan-out, unsubscribe, overflow drop policy, non-blocking publish |
@@ -61,4 +62,4 @@ OpenAI-compatible stub, with a capability override for `streaming`.
 No third-party model endpoint was called (no API keys here); the stub speaks the same wire
 format but is not a vendor. No concurrent-load, cancellation, auth, frontend, memory, voice,
 vision, agent or automation tests exist yet — those components are not implemented. Linux/macOS
-runs and CI are not demonstrated (T-115 / ARCH-R05). See `KNOWN_ISSUES.md`.
+runs and CI are not demonstrated (T-115 / ARCH-R06). See `KNOWN_ISSUES.md`.

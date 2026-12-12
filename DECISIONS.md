@@ -94,3 +94,14 @@ returns that safe message; `chat.failed` events carry only `provider`, `model`, 
 `retryable`, `upstream_status`.
 **Tradeoff.** Less debugging detail from upstream. If diagnostics are needed later, add an
 opt-in, redacted debug channel — never the raw body in default paths.
+
+## ADR-011 — Static client token is opt-in, not a substitute for pairing
+
+**Context.** ARCH-R03 requires authorization before any exposure; the architecture sanctions a
+"per-install client token" for privileged routes while a pairing design is pending.
+**Decision.** `JARVIS_CLIENT_TOKEN` enables bearer auth on all privileged routes (health stays
+open). Unset means open on loopback, which is the documented local dev mode, not a claim of
+security. Constant-time comparison, no echo, no logging.
+**Tradeoff.** Open by default keeps first-run friction low but means any local process can call
+`/chat`; T-117 (Host/Origin checks, rate limits, pairing) must land before the app is exposed
+beyond a trusted local machine or ships to non-technical users.

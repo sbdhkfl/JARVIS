@@ -8,6 +8,7 @@ This is a first-party review; the independent review lives in
 
 | Control | Where | Detail |
 | --- | --- | --- |
+| Optional bearer auth | `api.py`, `config.py` | `JARVIS_CLIENT_TOKEN` (≥32 chars) required on `/chat`, `/providers`, `/api/v1/providers`, `/api/v1/models`, `/ws/events` (close 4401); constant-time compare; health endpoints stay open |
 | No hardcoded credentials | whole repo | Keys come only from `JARVIS_PROVIDERS` at runtime |
 | No credential in URLs | `urls.py` | userinfo, query, fragment, invalid port rejected at config *and* adapter boundaries |
 | Secrets out of descriptors | `providers/*`, `/api/v1/providers` | hostname+port only; no path, userinfo or key |
@@ -27,12 +28,14 @@ replacement (`test_correlation_id_replaces_unsafe_value`).
 
 ## Gaps that must close before any non-localhost use
 
-1. **No authentication or authorisation** (T-103). Every route is open; chat spends the user's
-   credits. Release blocker for anything beyond `127.0.0.1`.
+1. **Auth is opt-in.** Bearer token support exists, but with `JARVIS_CLIENT_TOKEN` unset every
+   privileged route is open on loopback. A pairing flow that makes authorization mandatory is
+   T-117; until then, treat any local process as able to spend the user's credits.
 2. **No Host/Origin validation.** A local browser page can reach the loopback service; needs
    origin checks plus a per-install client token before a browser UI ships.
 3. **No rate limiting or concurrency bound.** Payload size is limited; request rate is not.
-4. **Unauthenticated WebSocket.** `/ws/events` streams run metadata to any local client.
+4. **WebSocket auth is token-or-open.** `/ws/events` requires the token when configured and is
+   otherwise open to local clients.
 5. **No CORS policy.** Default (no cross-origin headers) is safe but must be set deliberately
    when the dashboard runs from another origin.
 6. **No TLS.** Plain HTTP; TLS termination is expected from a local proxy until pairing exists.
