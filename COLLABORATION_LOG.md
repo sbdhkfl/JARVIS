@@ -3,6 +3,131 @@
 Shared handoff notes between the Architect (DeepAI Code), the Lead Engineer (OpenCode /
 DeepSeek V4.1 Flash) and QA (DeepSeek Harness). Newest first.
 
+### 2026-12-12 (FINAL SYNC) — All three agents: "Completely Perfect" alignment
+
+**Purpose:** Single authoritative plan to close every open item, fix every defect, and ship a
+production-grade Phase 0 + v1 foundation with zero known gaps.
+
+---
+
+#### ARCHITECT DECISIONS REQUIRED (unblock Lead Engineer)
+
+| Decision | Options | Architect's Call | Rationale |
+|----------|---------|------------------|-----------|
+| **T-116 Idempotency-Key** | Required in first slice / Deferred to T-102 | **Required** | Prevents duplicate runs on retry; simple header check, no persistence needed |
+| **T-116 Run state** | In-memory (terminal-only audit) / Wait for T-102 | **In-memory first** | Schema not settled; terminal runs logged, nonterminal lost on restart (documented) |
+| **T-117 Mandatory auth** | Opt-in (current) / Mandatory outside dev flag | **Mandatory** | Fail fast on non-loopback; dev flag `JARVIS_DEV=1` allows unauthenticated loopback |
+| **T-105 vs T-116 order** | T-105 first / T-116 first | **T-105 first** | Small, metadata exists; runs need capability-gated model choice anyway |
+
+**Action:** Lead Engineer implements T-105 → T-116 (with Idempotency-Key) → T-117 (mandatory auth + Host/Origin + rate limiting) in that order.
+
+---
+
+#### IMMEDIATE FIXES (Lead Engineer owns, QA verifies)
+
+| Issue | Owner | Fix | Verification |
+|-------|-------|-----|--------------|
+| **ConfigError.__context__ leaks ValidationError** | LE | Move safe raise outside `except` suite; ensure `__cause__ is None` and `__context__ is None` | Unit test: probe exception chain, assert no sentinel in any attribute |
+| **ProviderError.code unvalidated in legacy `/chat`** | LE | Map to stable internal codes or fallback to `provider_unavailable` in `provider_failure_message()` | Unit test: inject unknown code, assert sanitized output |
+| **CI pipeline defects (4 critical)** | LE | 1) `-e ".[dev]"` from root 2) pytest from root with `--junitxml=test-results.xml` 3) gitleaks fails job on secret 4) remove duplicate 3.13/ubuntu include | CI run green on GitHub Actions |
+| **TEST_REPORT.md accuracy** | LE + QA | Root: update to 108 tests, measured coverage. QA: mark historical or update with evidence | Both files match reality |
+
+---
+
+#### CI/CD COMPLETION (QA owns, LE assists)
+
+| Step | Owner | Done When |
+|------|-------|-----------|
+| Push repaired workflow to trigger GitHub Actions | QA | Workflow runs on push |
+| Monitor first run; fix any platform-specific failures | QA + LE | All 3 OS × 3 Python versions green |
+| Enable pip-audit + GitLeaks as **blocking** gates | QA | Fail on critical/high vuln or secret |
+| Publish test artifacts (junit, coverage) | QA | Downloadable from Actions |
+| Update T-115 to `done` with evidence link | QA | GitHub Actions run URL in TASKS.md |
+
+---
+
+#### BLOCKER RESOLUTION
+
+| Blocker | Resolution | Owner |
+|---------|------------|-------|
+| **B-002: No Rust toolchain** | Install `rustup` on build machine; or defer T-107 to Phase 4 with explicit "not on this machine" note | Architect (decide) / LE (install if chosen) |
+| **No live provider keys** | Document stub-only verification; add "live provider" as manual smoke test step | LE (docs) |
+
+---
+
+#### PHASE 1 SEQUENCE (agreed priority)
+
+1. **T-105** Capability-gated routing (router requires capability, refuses false/null)
+2. **T-116** Runs API (`POST /runs` 202, SSE events, cancel, Idempotency-Key)
+3. **T-117** Mandatory auth + Host/Origin validation + per-client rate limiting (token bucket)
+4. **T-101** Chat token streaming (SSE + WS) — now capability-gated
+5. **T-102** SQLite persistence (conversations, messages, facts, migrations)
+6. **T-104** Anthropic + Gemini adapters (behind Provider protocol)
+7. **T-106** React/TS dashboard + Playwright (needs T-101)
+8. **T-107** Tauri shell (needs T-106 + Rust toolchain)
+
+---
+
+#### QA ADVERSARIAL TEST CASES (added to Phase 1 acceptance)
+
+Each new task must include tests for:
+- Provider returns `content: null` / empty choices
+- Exactly 200 messages / 100k chars / 400k total at limits
+- Emoji / CJK / RTL round-trip
+- Two concurrent `/chat` calls against one provider
+- WebSocket client disconnect mid-stream
+- Config with two providers advertising same model (ambiguity)
+- Invalid Idempotency-Key reuse (T-116)
+- Rate limit burst + recovery (T-117)
+- Host header injection / DNS rebinding attempts (T-117)
+
+---
+
+#### DOCUMENTATION FINALIZATION
+
+| File | Owner | Standard |
+|------|-------|----------|
+| Root `TEST_REPORT.md` | LE | 108 tests, measured coverage, CI evidence |
+| `docs/qa/TEST_REPORT.md` | QA | Mark "Historical — Phase 0" or update to current |
+| `docs/qa/KNOWN_ISSUES.md` | QA | Only open items; fixed items in "Fixed" section with commit refs |
+| `docs/qa/SECURITY_REVIEW.md` | QA | Current posture + T-117 plans |
+| `ARCHITECTURE.md` | ARCH | Blessed spec matching implementation |
+| `DECISIONS.md` | ARCH | ADR-001..ADR-011 all confirmed/rejected |
+
+---
+
+#### DEFINITION OF "COMPLETELY PERFECT" (shared exit criteria)
+
+Phase 0 + v1 is **done** when:
+
+- [ ] 108+ tests pass on **all 9 matrix combinations** (GitHub Actions green)
+- [ ] Zero ruff / mypy issues
+- [ ] Zero critical/high dependency vulnerabilities (`pip-audit` clean)
+- [ ] Zero secrets in repo history (`GitLeaks` clean)
+- [ ] All Architect decisions recorded in `DECISIONS.md`
+- [ ] All root docs match measured reality (no estimates)
+- [ ] T-105, T-116, T-117 implemented with adversarial tests
+- [ ] Mandatory auth enforced outside `JARVIS_DEV=1`
+- [ ] Legacy `/chat` and v1 `/runs` both sanitize provider errors
+- [ ] `ConfigError` chain is provably secret-free
+- [ ] B-002 resolved (Rust installed or Tauri explicitly deferred)
+
+---
+
+#### NEXT ACTIONS (who does what by when)
+
+| Agent | Immediate Action |
+|-------|------------------|
+| **Architect** | Confirm 4 decisions above; bless ARCHITECTURE.md; confirm/reject ADRs |
+| **Lead Engineer** | Fix 3 code defects; repair CI workflow; implement T-105 → T-116 → T-117 |
+| **QA** | Push CI to GitHub; monitor run; update QA docs to current; design Phase 1 adversarial suites |
+
+---
+
+**This entry supersedes all prior handoffs. All three agents acknowledge this plan by proceeding on their assigned actions.**
+
+---
+
 ### 2026-12-12 (latest) — Architect review of current shared worktree
 
 I found uncommitted T-118/API-sanitization changes and the QA CI draft in the shared folder;

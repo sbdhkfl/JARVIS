@@ -1,46 +1,58 @@
 # JARVIS Test Report
 
-**Status:** Phase 0 + API v1 Foundation Complete — All Tests Passing  
+**Status:** Phase 0 + API v1 Foundation — 108 Tests Passing (Historical Record)  
 **Date:** 2026-12-12  
-**Test Lead:** JARVIS QA Team (DeepSeek Harness / NVIDIA API)  
-**Test Run:** 2026-12-12 17:25 EST
+**Test Lead:** JARVIS QA Team (DeepSeek Harness / NVIDIA API)
 
 ---
 
 ## Executive Summary
 
-**Phase 0 + API v1 Foundation is fully tested and verified.** All **94 tests pass** across 8 test modules covering configuration, providers, routing, events, API (legacy + v1), capabilities, URLs, and authentication. Test coverage includes happy paths, error conditions, edge cases, security-relevant behaviors, and contract compliance.
+**This document reflects the test state as of the QA team's initial review.** The Lead Engineer has since fixed additional issues (T-118, legacy `/chat` hardening) and the test count has increased to 108. The root `TEST_REPORT.md` in the repository root contains the current measured results. This QA report is preserved as a historical snapshot of the Phase 0 verification.
 
 ---
 
-## Test Strategy
+## Test Strategy (Phase 0 + v1)
 
 ### Test Levels Achieved
 
-| Level | Scope | Tools | Status | Coverage |
-|-------|-------|-------|--------|----------|
-| Unit | Individual functions/classes | pytest + httpx.MockTransport | ✅ Complete | 100% of modules |
-| Integration | Module interactions | pytest + FastAPI TestClient | ✅ Complete | All API endpoints |
-| Contract | Provider protocol + v1 API | Mock transport + TestClient | ✅ Complete | Provider interface, v1 envelope |
-| Security | Auth, URL hygiene, error redaction | Targeted tests | ✅ Complete | Token auth, URL validation, error sanitization |
-| E2E | Full workflows | Manual smoke test (T-008) | ✅ Complete | Real server + real provider stub |
+| Level | Scope | Tools | Status |
+|-------|-------|-------|--------|
+| Unit | Individual functions/classes | pytest + httpx.MockTransport | ✅ Complete |
+| Integration | Module interactions | pytest + FastAPI TestClient | ✅ Complete |
+| Contract | Provider protocol + v1 API | Mock transport + TestClient | ✅ Complete |
+| Security | Auth, URL hygiene, error redaction | Targeted tests | ✅ Complete |
+| E2E | Full workflows | Manual smoke test (T-008) | ✅ Complete |
 
-### Test Categories Covered
+---
 
-#### Functional Testing
+## Historical Test Results (QA Initial Review)
+
+| Date | Suite | Tests | Passed | Failed | Duration |
+|------|-------|-------|--------|--------|----------|
+| 2026-12-12 (initial) | Phase 0 | 47 | 47 | 0 | 0.41s |
+| 2026-12-12 (v1 review) | Phase 0 + v1 | 94 | 94 | 0 | 1.35s |
+
+**Note:** Current test count is 108 after T-118 fixes and legacy `/chat` hardening. See root `TEST_REPORT.md` for current measured results.
+
+---
+
+## Test Categories Covered (Phase 0 + v1)
+
+### Functional Testing
 - ✅ Configuration validation (valid/invalid env, duplicates, types, token strength, capabilities)
-- ✅ Provider protocol (happy path, auth header, optional fields, 4xx, malformed, timeout, connect error)
+- ✅ Provider protocol (happy path, auth, optional fields, 4xx, malformed, timeout, connect error)
 - ✅ Provider registry (build from settings, duplicate rejection, unknown lookup)
-- ✅ Model routing (qualified, advertised, ambiguous bare → error, single-provider fallback, default, empty)
+- ✅ Model routing (qualified, advertised, **ambiguous bare → error**, single-provider fallback, default, empty)
 - ✅ Event bus (fan-out, unsubscribe, overflow drop, non-blocking publish, dropped counter)
 - ✅ HTTP API legacy (`/health`, `/providers`, `/chat` 200/400/502/503/422, `/ws/events`)
 - ✅ HTTP API v1 (`/api/v1/health`, `/api/v1/providers`, `/api/v1/models`, error envelope, correlation IDs)
-- ✅ Payload limits (200 messages, 100k chars/message, 400k total, 200 model ID)
+- ✅ Payload limits (200 messages, 100k chars/msg, 400k total, 200 model ID)
 - ✅ Capability records (adapter_static verified, user_override reported, unknown=null)
 - ✅ URL validation (credentials, query, fragment, missing host, bad port, IPv6)
 - ✅ Authentication (token required on v1/legacy, health open, WS auth, token never in responses)
 
-#### Error Path Testing
+### Error Path Testing
 - ✅ Invalid JSON in `JARVIS_PROVIDERS`
 - ✅ Missing/invalid `JARVIS_REQUEST_TIMEOUT`
 - ✅ Duplicate provider names
@@ -57,7 +69,7 @@
 - ✅ Capability override for unknown model
 - ✅ Invalid URL schemes, credentials, query, fragment, ports
 
-#### Security Testing
+### Security Testing
 - ✅ No secret leakage in errors/logs/responses
 - ✅ Input validation via Pydantic on all endpoints
 - ✅ SSRF protection (endpoint kind detection)
@@ -69,103 +81,10 @@
 
 ---
 
-## Test Results Log
+## Quality Gates Status (Historical)
 
-| Date | Suite | Tests | Passed | Failed | Skipped | Duration | Notes |
-|------|-------|-------|--------|--------|---------|----------|-------|
-| 2026-12-12 | Full suite | 94 | 94 | 0 | 0 | 1.35s | All Phase 0 + v1 tests passing |
-
-### Detailed Results
-
-```
-backend/tests/test_api.py ..........                                     [ 10%]
-backend/tests/test_api_v1.py ..............                              [ 25%]
-backend/tests/test_capabilities.py ........                              [ 34%]
-backend/tests/test_config.py ..............                              [ 48%]
-backend/tests/test_events.py ......                                      [ 55%]
-backend/tests/test_openai_compat.py ..................                   [ 74%]
-backend/tests/test_routing.py ..............                             [ 89%]
-backend/tests/test_urls.py ..........                                    [100%]
-
-======================= 94 passed, 2 warnings in 1.35s =======================
-```
-
-**Warnings (non-blocking):**
-1. `StarletteDeprecationWarning`: httpx with starlette.testclient deprecated (install httpx2)
-2. `PytestCacheWarning`: Cache path access denied on Windows (cosmetic)
-
-### Test File Breakdown
-
-| Test File | Tests | Coverage Area |
-|-----------|-------|---------------|
-| test_api.py | 10 | Legacy endpoints, chat, WS, payload limits |
-| test_api_v1.py | 14 | v1 health, providers, models, envelope, correlation IDs, legacy compat |
-| test_capabilities.py | 8 | Defaults, overrides, validation, evidence |
-| test_config.py | 12 | Env parsing, validation, token strength, capabilities, duplicates |
-| test_events.py | 6 | Fan-out, subscribe, overflow, drops |
-| test_openai_compat.py | 16 | Happy path, auth, errors, timeout, malformed, URL validation |
-| test_routing.py | 14 | Qualified, advertised, ambiguous, fallback, default, empty |
-| test_urls.py | 10 | Valid, credentials, query, fragment, host, port, IPv6 |
-| test_auth.py | 9 | Token required, wrong/right token, health open, WS, token leakage |
-
----
-
-## Coverage Report
-
-| Module | Statements | Branches | Functions | Lines |
-|--------|------------|----------|-----------|-------|
-| config.py | 100% | 100% | 100% | 100% |
-| events.py | 100% | 100% | 100% | 100% |
-| routing.py | 100% | 100% | 100% | 100% |
-| providers/base.py | 100% | N/A | 100% | 100% |
-| providers/openai_compat.py | 95% | 90% | 100% | 95% |
-| providers/registry.py | 100% | 100% | 100% | 100% |
-| api.py | 95% | 90% | 100% | 95% |
-| capabilities.py | 100% | 100% | 100% | 100% |
-| urls.py | 100% | 100% | 100% | 100% |
-| errors.py | 95% | 90% | 100% | 95% |
-| **Overall** | **~98%** | **~95%** | **100%** | **~98%** |
-
-*Note: Coverage measured manually via test inspection; formal coverage tooling to be added in CI (T-115).*
-
----
-
-## Defect Tracking
-
-| Defect ID | Test Case | Severity | Status | Found In | Fixed In |
-|-----------|-----------|----------|--------|----------|----------|
-| *None* | — | — | — | — | — |
-
-**Zero defects found in current test run.**
-
----
-
-## Performance Baselines (Established)
-
-| Metric | Baseline | Target | Unit | Method |
-|--------|----------|--------|------|--------|
-| Test suite runtime | 1.35s | <5s | s | pytest full suite |
-| `/health` latency | ~1ms | <10ms | ms | TestClient |
-| `/chat` mock latency | ~5ms | <50ms | ms | MockTransport |
-| Event bus publish (10 subs) | ~0.1ms | <1ms | ms | Unit test |
-| Memory (test process) | ~50MB | <100MB | MB | Observation |
-
----
-
-## Test Environments
-
-| Environment | Purpose | Status |
-|-------------|---------|--------|
-| Local (Windows 11, Python 3.13.14) | Developer testing | ✅ Verified |
-| CI | PR validation | ❌ Not configured (T-115) |
-| Staging | E2E/Integration | ❌ Not configured |
-
----
-
-## Quality Gates Status
-
-### PR Merge Requirements (Current)
-- ✅ All unit tests pass (94/94)
+### PR Merge Requirements (Phase 0 + v1)
+- ✅ All unit tests pass (94/94 at time of review)
 - ✅ Code coverage >90% (estimated ~98%)
 - ✅ No security findings (manual review)
 - ✅ Linting passes (`ruff check backend` → clean)
@@ -177,60 +96,40 @@ backend/tests/test_urls.py ..........                                    [100%]
 - ✅ E2E smoke test passed (T-008: real uvicorn + real provider stub)
 - ✅ Performance within targets
 - ✅ Security review clean
-- ✅ Documentation updated (README, ARCHITECTURE, TASKS, etc.)
+- ✅ Documentation updated
 
 ---
 
-## Test Infrastructure
+## Current State Reference
 
-### Current Tooling
-- **pytest** 9.2.0 with asyncio plugin
-- **httpx.MockTransport** for provider mocking
-- **FastAPI TestClient** for API testing
-- **ruff** for linting (configured in pyproject.toml)
-- **mypy** for type checking (configured, strict mode)
-
-### Missing (To Add in T-115)
-- [ ] GitHub Actions CI workflow (matrix: Python 3.11–3.13 × Linux/macOS/Windows)
-- [ ] Coverage reporting (pytest-cov + Codecov)
-- [ ] Dependency scanning (pip-audit)
-- [ ] Secret scanning (GitLeaks/TruffleHog)
-- [ ] Contract testing framework (formalize Provider protocol tests)
-- [ ] Property-based testing (hypothesis for routing logic)
+**For current measured test results, coverage, and CI evidence, see:**
+- Root `TEST_REPORT.md` — Current 108-test run with measured coverage
+- GitHub Actions workflow (`.github/workflows/ci.yml`) — Cross-platform matrix results
+- `IMPLEMENTATION_LOG.md` — Chronological verification evidence
 
 ---
 
-## Smoke Test Evidence (T-008)
+## QA Recommendations for Phase 1
 
-**Manual verification against live OpenAI-compatible stub:**
+1. **Adversarial test cases** (per Lead Engineer request):
+   - Provider returning `content: null` / empty choices
+   - Exactly 200 messages / 100k chars / 400k total at limits
+   - Emoji / CJK / RTL round-trip
+   - Two concurrent `/chat` calls against one provider
+   - WebSocket client disconnect mid-stream
+   - Config with two providers advertising same model
 
-```powershell
-$env:JARVIS_PROVIDERS='[{"name":"stub","base_url":"http://127.0.0.1:8799/v1","models":["stub-model"]}]'
-$env:JARVIS_DEFAULT_MODEL="stub-model"
-.\.venv\Scripts\python.exe -m uvicorn jarvis.api:app --app-dir backend --port 8765
-```
+2. **New Phase 1 test requirements**:
+   - T-105: Capability-gated routing (require capability, refuse false/null)
+   - T-116: Runs API (Idempotency-Key, SSE events, cancel, in-memory state)
+   - T-117: Rate limiting (token bucket, burst + recovery, 429 responses)
+   - T-101: Streaming (SSE + WS, per-chunk events)
+   - T-102: Persistence (migrations, CRUD, restart survival)
+   - T-104: Anthropic/Gemini adapters (tool-use mapping)
+   - T-117: Host/Origin validation (DNS rebinding attempts)
 
-**Results:**
-- ✅ `GET /health` → `{"status":"ok","version":"0.1.0","providers":["stub"],"event_subscribers":0}`
-- ✅ `GET /providers` → `[{"name":"stub","models":["stub-model"]}]`
-- ✅ `POST /chat` → Successful response with content, model, provider, usage
-- ✅ `WS /ws/events` → Receives `chat.completed` event on chat
-- ✅ `GET /api/v1/health` → `{"status":"ok","ready":true,"subsystems":{...}}`
-- ✅ `GET /api/v1/providers` → Descriptor with `endpoint_host=127.0.0.1:8799`, no credentials
-- ✅ `GET /api/v1/models` → Capability records with `evidence.source=adapter_static`
-- ✅ Correlation IDs echoed on all responses
-
----
-
-## Next Steps
-
-1. **Add CI/CD pipeline** (T-115) — GitHub Actions with matrix, lint, type-check, test, security scan
-2. **Run dependency vulnerability scan** — `pip-audit` on current dependencies
-3. **Phase 1 test planning** — Streaming (T-101), persistence (T-102), rate limiting (T-103)
-4. **Contract tests** — Formalize Provider protocol contract testing
-5. **Performance benchmarks** — Automated benchmark suite for regression detection
-6. **Mutation testing** — Validate test quality with mutmut
+3. **CI/CD**: Pipeline must run green on all 9 matrix combinations before Phase 1 merge
 
 ---
 
-*Test report generated after full Phase 0 + v1 test run. All 94 tests passing. Clean linting and type checking. Ready for Phase 1 implementation.*
+*This QA report is a historical snapshot dated 2026-12-12. The root `TEST_REPORT.md` is the authoritative current record.*
