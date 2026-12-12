@@ -18,6 +18,7 @@ wish list. Items closed by the review are recorded in `IMPLEMENTATION_LOG.md`.
 | K-11 | WebSocket idle keepalive is 30 s | A client that disconnects while idle holds its subscription until the next send fails | revisit with T-101 |
 | K-12 | No frontend or desktop shell | There is no user-facing application yet, only an API | T-106, T-107 (blocked: Rust toolchain absent) |
 | K-13 | Windows-only verification | Cross-platform claims are untested; a CI workflow exists but has never run on GitHub | T-115 (run the workflow) |
+| K-17 | Browser WebSocket cannot send an `Authorization` header | The React/Tauri dashboard cannot authenticate `/ws/events` with the bearer token; it will need a subprotocol, cookie or pairing mechanism | T-117 |
 | K-14 | Legacy routes have no deprecation date | Two surfaces (`/chat` and future `/runs`) will coexist; clients need a schedule | set when T-116 lands |
 | K-15 | Capability evidence is `adapter_static` only | No probe-based verification; a user override is reported, never verified | T-105 |
 | K-16 | ~~Rejected provider URL may be echoed in configuration errors~~ | **closed (T-118)**: `ConfigError` is built from location + validator text only and drops the exception chain | — |
