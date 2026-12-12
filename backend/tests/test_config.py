@@ -150,3 +150,32 @@ def test_client_token_loaded_from_env() -> None:
 
 def test_no_client_token_means_none() -> None:
     assert load_settings({}).client_token is None
+
+def test_config_error_does_not_leak_embedded_url_secret() -> None:
+    secret = "sk-live-SENTINEL-0123456789abcdef"
+    env = {
+        "JARVIS_PROVIDERS": json.dumps(
+            [{"name": "p", "base_url": f"https://user:{secret}@api.internal.example/v1"}]
+        )
+    }
+    with pytest.raises(ConfigError) as caught:
+        load_settings(env)
+
+    text = str(caught.value) + repr(caught.value)
+    assert secret not in text
+    assert "api.internal.example" not in text
+    assert caught.value.__cause__ is None
+    assert "must not embed credentials" in text
+
+
+def test_config_error_does_not_leak_short_secret() -> None:
+    env = {
+        "JARVIS_PROVIDERS": json.dumps(
+            [{"name": "p", "base_url": "https://u:p@ss@api.internal.example/v1"}]
+        )
+    }
+    with pytest.raises(ConfigError) as caught:
+        load_settings(env)
+
+    assert "api.internal.example" not in str(caught.value)
+    assert "p@ss" not in str(caught.value)

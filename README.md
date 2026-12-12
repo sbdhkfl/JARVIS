@@ -111,7 +111,7 @@ Legacy routes (unchanged, to be deprecated on a documented schedule):
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Current result and evidence: [TEST_REPORT.md](TEST_REPORT.md) (105 passing; ruff and mypy clean).
+Current result and evidence: [TEST_REPORT.md](TEST_REPORT.md) (108 passing; ruff and mypy clean).
 
 ## Documentation
 

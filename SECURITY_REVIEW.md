@@ -12,7 +12,7 @@ This is a first-party review; the independent review lives in
 | No hardcoded credentials | whole repo | Keys come only from `JARVIS_PROVIDERS` at runtime |
 | No credential in URLs | `urls.py` | userinfo, query, fragment, invalid port rejected at config *and* adapter boundaries |
 | Secrets out of descriptors | `providers/*`, `/api/v1/providers` | hostname+port only; no path, userinfo or key |
-| No secret logging | `config.py`, `api.py`, `openai_compat.py` | `api_key` is never logged, returned or included in exceptions |
+| No secret logging | `config.py`, `api.py`, `openai_compat.py` | `api_key` is never logged, returned or included in adapter exceptions; configuration errors are built from location + validator text only, so a rejected URL and any credential in it never appear (T-118) |
 | Upstream body redaction | `providers/openai_compat.py` | error message carries provider name + HTTP status only; raw body, headers and prompt never cross the adapter (ADR-010, T-113) |
 | Sanitized failure events | `api.py` | `chat.failed` = `provider`, `model`, `code`, `retryable`, `upstream_status` — no free text |
 | Stable error envelope | `errors.py` | 12 contract codes; no stack traces or internal paths in v1 responses |
@@ -25,6 +25,14 @@ Adversarial tests already in the suite: sentinel secret inside an upstream 401 b
 (`test_http_error_becomes_provider_error`, `test_provider_failure_event_carries_only_sanitized_fields`),
 credential-bearing provider URLs (`test_urls.py`, `test_config.py`), and unsafe correlation-id
 replacement (`test_correlation_id_replaces_unsafe_value`).
+
+## Configuration diagnostics (closed)
+
+Rejected provider URLs are safely rejected, and the error is safe too: `load_settings()` builds
+`ConfigError` from `loc` + validator text only (`include_input=False`, `include_url=False`) and
+raises `from None`, so the submitted URL, a full credential or a fragment of one cannot appear in
+the message, its repr or the traceback. Covered by two sentinel tests (long and short secret).
+Do not regress this by formatting `exc` directly or chaining the `ValidationError`.
 
 ## Gaps that must close before any non-localhost use
 

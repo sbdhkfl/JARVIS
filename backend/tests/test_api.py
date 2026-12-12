@@ -77,7 +77,24 @@ def test_provider_failure_surfaces_as_502() -> None:
         response = client.post("/chat", json=chat_body())
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "upstream exploded"
+    assert response.json()["detail"] == "fake: provider request failed (provider_unavailable)"
+
+
+def test_legacy_chat_never_echoes_adapter_free_text() -> None:
+    # An adapter (or injected provider) that violates the safe-message contract must still
+    # not be able to leak through the legacy route.
+    app = create_app(
+        settings=Settings(),
+        providers=[FakeProvider(error="leak sk-live-SENTINEL at https://user:pw@internal")],
+    )
+    with TestClient(app) as client:
+        response = client.post("/chat", json=chat_body())
+
+    assert response.status_code == 502
+    body = response.text
+    assert "sk-live-SENTINEL" not in body
+    assert "internal" not in body
+    assert "provider request failed" in body
 
 
 def test_websocket_receives_chat_event(app) -> None:

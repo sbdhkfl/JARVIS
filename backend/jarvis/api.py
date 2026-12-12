@@ -40,6 +40,7 @@ from .errors import (
     ApiError,
     api_error_handler,
     http_error_handler,
+    provider_failure_message,
     validation_error_handler,
 )
 from .events import EventBus
@@ -166,7 +167,7 @@ def create_app(
         try:
             response = await provider.chat(request)
         except ProviderError as exc:
-            # Only stable, sanitized fields reach the event stream.
+            # Only stable, sanitized fields reach the client and the event stream.
             bus.publish(
                 "chat.failed",
                 provider=provider.name,
@@ -175,7 +176,9 @@ def create_app(
                 retryable=exc.retryable,
                 upstream_status=exc.upstream_status,
             )
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=502, detail=provider_failure_message(provider.name, exc)
+            ) from exc
 
         bus.publish(
             "chat.completed",
@@ -259,6 +262,7 @@ def create_app(
 
 
 app = create_app()
+
 
 
 

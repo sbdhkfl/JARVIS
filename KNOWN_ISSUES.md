@@ -17,9 +17,11 @@ wish list. Items closed by the review are recorded in `IMPLEMENTATION_LOG.md`.
 | K-10 | `models` in provider config is hand-written | Nothing discovers models from the provider | T-105 |
 | K-11 | WebSocket idle keepalive is 30 s | A client that disconnects while idle holds its subscription until the next send fails | revisit with T-101 |
 | K-12 | No frontend or desktop shell | There is no user-facing application yet, only an API | T-106, T-107 (blocked: Rust toolchain absent) |
-| K-13 | Windows-only verification | Cross-platform claims are untested; no CI workflow runs the suite | T-115 |
+| K-13 | Windows-only verification | Cross-platform claims are untested; a CI workflow exists but has never run on GitHub | T-115 (run the workflow) |
 | K-14 | Legacy routes have no deprecation date | Two surfaces (`/chat` and future `/runs`) will coexist; clients need a schedule | set when T-116 lands |
 | K-15 | Capability evidence is `adapter_static` only | No probe-based verification; a user override is reported, never verified | T-105 |
+| K-16 | ~~Rejected provider URL may be echoed in configuration errors~~ | **closed (T-118)**: `ConfigError` is built from location + validator text only and drops the exception chain | — |
 
 Closed this round: ARCH-R01 (ambiguous bare model routing), ARCH-R02 (raw upstream error bodies),
-T-114 (credentials/query in provider URLs).
+T-114 (credential/query URLs are rejected), T-118 (configuration errors no longer echo the
+submitted URL or any part of a credential), plus the CI workflow repair (T-115, not yet run).

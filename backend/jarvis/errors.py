@@ -17,6 +17,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .providers.base import ProviderError
+
 V1_PREFIX = "/api/v1"
 
 ERROR_CODES = frozenset(
@@ -123,3 +125,14 @@ async def http_error_handler(request: Request, exc: StarletteHTTPException) -> R
     )
 
 
+
+def provider_failure_message(provider_id: str, exc: ProviderError) -> str:
+    """Client-safe failure text built only from structured fields.
+
+    Adapter free text is deliberately ignored so an adapter that violates its own
+    safe-message contract cannot leak anything through the legacy `/chat` detail.
+    """
+    message = f"{provider_id}: provider request failed ({exc.code})"
+    if exc.upstream_status is not None:
+        message += f", upstream status {exc.upstream_status}"
+    return message

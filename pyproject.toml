@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "jarvis"
 version = "0.1.0"
@@ -14,7 +18,15 @@ dependencies = [
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "ruff>=0.17",
+    "mypy>=1.11",
 ]
+
+[tool.setuptools]
+package-dir = { "" = "backend" }
+
+[tool.setuptools.packages.find]
+where = ["backend"]
 
 [tool.pytest.ini_options]
 pythonpath = ["backend"]
@@ -22,3 +34,10 @@ testpaths = ["backend/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-q"
+
+[tool.mypy]
+python_version = "3.11"
+files = ["backend/jarvis"]
+ignore_missing_imports = true
+disallow_untyped_defs = true
+warn_unused_ignores = true

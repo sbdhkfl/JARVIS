@@ -2,6 +2,36 @@
 
 Newest first. Every entry: what changed, why, files, verification.
 
+## 2026-12-12 (latest, Lead Engineer) — T-118 config-error redaction, `/chat` boundary, CI repair, packaging
+
+**Context.** QA/Architect filed T-118 (Pydantic's validation preview echoes the rejected provider
+URL, including any pasted credential) and left a CI workflow that could not have worked: it
+installed `backend[dev]` (no such target), ran pytest inside `backend/` (losing the root pytest
+config), uploaded a junit file that was never produced, and had a dead post-gitleaks report check.
+
+**What changed**
+
+| Area | File | Notes |
+| --- | --- | --- |
+| Config error redaction (T-118) | `backend/jarvis/config.py` | `ConfigError` message is `location: validator text` from `exc.errors(include_input=False, include_url=False)`; raised `from None` so tracebacks cannot print the input; non-Pydantic `ValueError` collapses to a generic message |
+| Legacy `/chat` boundary | `backend/jarvis/errors.py`, `backend/jarvis/api.py` | New `provider_failure_message(provider_id, exc)` composes `"<provider>: provider request failed (<code>)"` (+ upstream status) from structured fields only; adapter free text is never echoed even if a provider violates its contract |
+| CI repair (T-115) | `.github/workflows/ci.yml` | `pip install -e ".[dev]"`; pytest from the repo root with `--junitxml=test-results.xml`; artifact path fixed; duplicate 3.13/ubuntu matrix entry removed; dead gitleaks-report step removed and gitleaks now fails the job honestly on a committed secret; mypy runs from the pyproject config |
+| Packaging | `pyproject.toml` | Setuptools build backend, `package-dir = {"" = "backend"}`, dev extras include ruff/mypy, `[tool.mypy]` config; `pip install -e ".[dev]"` verified |
+
+**Verification**
+
+- `pytest` → **108 passed**, 1 third-party warning.
+- `ruff check backend` → clean; `mypy` (config) → clean, 12 files.
+- Direct check of the leak path: a base URL `https://user:sk-live-…@api.corp.example/v1` produces
+  `invalid configuration: providers.0.base_url: Value error, base_url must not embed credentials`
+  with `__cause__ is None` and no host or secret in the text.
+- CI YAML parsed and its job/matrix shape checked locally; **not executed on GitHub** (T-115 stays
+  in-progress, honestly).
+
+**Deliberate gaps**
+
+- Runs API (T-116) still absent; auth remains opt-in (T-117). Both are documented, not hidden.
+
 ## 2026-12-12 (latest) — CI/CD pipeline (T-115)
 
 **What changed.** GitHub Actions CI pipeline and Dependabot configuration added by QA team.

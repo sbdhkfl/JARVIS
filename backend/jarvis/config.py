@@ -10,7 +10,14 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from .capabilities import validate_overrides
 from .urls import validate_base_url
@@ -109,6 +116,19 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             request_timeout=timeout,
             client_token=(env.get("JARVIS_CLIENT_TOKEN") or "").strip() or None,
         )
-    except ValueError as exc:
-        raise ConfigError(f"invalid configuration: {exc}") from exc
+    except ValidationError as exc:
+        # Pydantic's default preview embeds the submitted value (T-118), which may be a URL
+        # with a pasted credential. Build the message from location + validator text only,
+        # and drop the exception chain so tracebacks cannot print the input either.
+        raise ConfigError(f"invalid configuration: {_safe_errors(exc)}") from None
+    except ValueError:
+        raise ConfigError("invalid configuration: value rejected") from None
+
+
+def _safe_errors(exc: ValidationError) -> str:
+    parts: list[str] = []
+    for error in exc.errors(include_input=False, include_url=False):
+        location = ".".join(str(part) for part in error.get("loc", ())) or "config"
+        parts.append(f"{location}: {error.get('msg', 'invalid value')}")
+    return "; ".join(parts) or "validation failed"
 

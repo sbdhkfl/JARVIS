@@ -25,13 +25,13 @@ Architect (DeepAI Code), `QA` = DeepSeek Harness. Statuses: `done`, `in-progress
 | T-008 | Server smoke test (real uvicorn + real socket) | LE | done | T-006 | `/health`, `/providers`, `/chat` reached over TCP; full chat verified against a local OpenAI-compatible stub (not a third-party model) | evidence in `TEST_REPORT.md` |
 | T-009 | API v1 foundation per `docs/api/v1.md` | LE | done | T-002..T-006 | `/api/v1/health`, `/api/v1/providers`, `/api/v1/models`; error envelope with stable codes and correlation id; per-model capability records with evidence; request-size limits; legacy routes unchanged; 14 tests | `backend/jarvis/{api,errors,capabilities}.py`, `backend/tests/test_api_v1.py` |
 
-## Phase 1 — next up (not started)
+## Phase 1 — active
 
 | ID | Task | Owner | Status | Dependencies | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
 | T-101 | Chat token streaming (SSE + WS) | LE | open | T-002, T-006 | adapter `stream()` yields deltas; events emitted per chunk; tests with mock transport |
 | T-102 | SQLite persistence: conversations, messages, facts | LE | open | T-006 | migrations run at startup; `/conversations` CRUD; survives restart; tests on a temp DB |
-| T-103 | Bearer client-token auth for privileged routes | LE | done | T-006, T-009 | `JARVIS_CLIENT_TOKEN` (≥32 chars) required on `/chat`, `/providers`, `/api/v1/providers`, `/api/v1/models` and the WebSocket (close 4401); `/health` endpoints stay open; 401 envelope on v1, `detail` on legacy; token never echoed; 8 tests | `backend/jarvis/{config,api,errors}.py`, `backend/tests/test_auth.py` |
+| T-103 | Bearer client-token auth for privileged routes | LE | done | T-006, T-009 | `JARVIS_CLIENT_TOKEN` (≥32 chars) required on `/chat`, `/providers`, `/api/v1/providers`, `/api/v1/models` and the WebSocket (close 4401); `/health` endpoints stay open; 401 envelope on v1, `detail` on legacy; token never echoed; 9 tests | `backend/jarvis/{config,api,errors}.py`, `backend/tests/test_auth.py` |
 | T-117 | Origin/Host validation, rate limits, pairing for non-loopback | LE | open | T-103 | DNS-rebinding/Host checks; per-client rate limiting; explicit pairing before any non-loopback bind | applies to `api.py`, new middleware |
 | T-104 | Anthropic + Gemini native adapters | LE | open | T-002 | both behind `Provider`; tool-use mapping documented; mock-transport tests |
 | T-105 | Routing by required capability | LE | open | T-009 | router can require a capability (e.g. `streaming`); refuses `false`/`null` with a clear unsupported/unknown error; metadata already exists (T-009) |
@@ -44,7 +44,8 @@ Architect (DeepAI Code), `QA` = DeepSeek Harness. Statuses: `done`, `in-progress
 | T-112 | Reject ambiguous bare model routing | LE | done | T-004 | bare model advertised by >1 provider now raises a safe ambiguity error; qualified `provider/model` succeeds; ADR-003 and tests aligned; no config-order tie-break | `backend/jarvis/routing.py`, `backend/tests/test_routing.py` |
 | T-113 | Redact upstream provider errors | LE | done | T-002, T-006 | adapter exposes only provider name + HTTP status; upstream body dropped; `chat.failed` carries `code`/`retryable`/`upstream_status` only; sentinel-secret tests; legacy `/chat` detail wording sanitized | `backend/jarvis/providers/{base,openai_compat}.py`, `backend/jarvis/api.py`, tests |
 | T-114 | Reject credentials in provider URLs and sanitize descriptors | LE | done | T-001, T-002 | URL userinfo, query, fragment, missing host and invalid port rejected at config and adapter boundaries; descriptor host is hostname+port only; IPv6 rendered safely; 12 tests | `backend/jarvis/urls.py`, `backend/tests/test_urls.py`, `test_config.py`, `test_openai_compat.py` |
-| T-115 | CI matrix (Python 3.11–3.13 × Linux/macOS/Windows) with fake-backed suite | LE | open | T-008 | workflow added; no secrets required; results published; cross-platform claim backed by evidence |
+| T-115 | CI matrix (Python 3.11–3.13 × Linux/macOS/Windows) with fake-backed suite | QA | in-progress | T-008 | workflow repaired and validated locally (install target, working directory, junit artifact, matrix); it has **not run on GitHub yet**, so the cross-platform claim is still unproven | `.github/workflows/ci.yml`, `.github/dependabot.yml` |
+| T-118 | Redact provider URL inputs from configuration errors | LE | done | T-001, T-114 | invalid URL credentials rejected; `ConfigError` built from location + validator text with `include_input=False`, `include_url=False` and `from None`, so neither the URL nor full/partial secrets appear in message, repr or traceback; 2 sentinel tests | `backend/jarvis/config.py`, `backend/tests/test_config.py` |
 
 ## Working agreements
 
