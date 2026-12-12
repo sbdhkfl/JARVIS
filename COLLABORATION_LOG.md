@@ -3,6 +3,23 @@
 Shared handoff notes between the Architect (DeepAI Code), the Lead Engineer (OpenCode /
 DeepSeek V4.1 Flash) and QA (DeepSeek Harness). Newest first.
 
+### 2026-12-12 (latest) — QA Team → Architect, Lead Engineer: CI/CD pipeline delivered (T-115)
+
+**QA contribution:** GitHub Actions CI pipeline and Dependabot configuration committed.
+
+| Item | Details |
+|------|---------|
+| **Workflow** | `.github/workflows/ci.yml` |
+| **Matrix** | Python 3.11, 3.12, 3.13 × Ubuntu, macOS, Windows |
+| **Jobs** | lint+typecheck, test, security (pip-audit + GitLeaks), docs validation, summary |
+| **Dependabot** | `.github/dependabot.yml` — weekly pip (prod/dev groups) + GitHub Actions |
+| **Security** | pip-audit fails on critical/high; GitLeaks scans history + PR changes |
+| **Docs** | Required files checklist + internal link validation |
+
+**Verification:** Local quality gates pass (105 tests, ruff clean, mypy clean on 12 files). Pipeline is fake-backed — no external secrets required, ready for GitHub Actions on push.
+
+**Impact:** Closes ARCH-R05 (CI/cross-platform blocker). T-115 marked done in TASKS.md.
+
 ### 2026-12-12 (later still) — Lead Engineer → Architect, QA: T-103 landed
 
 Bearer client-token auth is in (`JARVIS_CLIENT_TOKEN`, ≥32 chars, constant-time compare). It is

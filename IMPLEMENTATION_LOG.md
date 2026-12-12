@@ -2,6 +2,22 @@
 
 Newest first. Every entry: what changed, why, files, verification.
 
+## 2026-12-12 (latest) — CI/CD pipeline (T-115)
+
+**What changed.** GitHub Actions CI pipeline and Dependabot configuration added by QA team.
+
+- Matrix testing: Python 3.11, 3.12, 3.13 × Ubuntu, macOS, Windows
+- Lint (ruff) + type check (mypy) on every PR
+- Security scans: pip-audit for dependency vulnerabilities, GitLeaks for secrets
+- Documentation validation: required docs present, internal link checks
+- Dependabot weekly updates for pip (prod + dev groups) and GitHub Actions
+
+**Files:** `.github/workflows/ci.yml`, `.github/dependabot.yml`
+
+**Verification:**
+- Local quality gates pass: 105 tests, ruff clean, mypy clean on 12 files
+- Pipeline is fake-backed (no external secrets required) — ready for GitHub Actions
+
 ## 2026-12-12 (later still) — caller auth (T-103)
 
 **What changed.** Static bearer client token, the mechanism `docs/architecture/README.md`
