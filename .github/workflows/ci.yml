@@ -1,0 +1,202 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+env:
+  # Ensure consistent behavior
+  PYTHONDONTWRITEBYTECODE: 1
+  PYTHONUNBUFFERED: 1
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "backend[dev]"
+          pip install ruff mypy
+
+      - name: Run ruff (lint)
+        run: ruff check backend
+
+      - name: Run mypy (type check)
+        run: mypy backend/jarvis
+
+  test:
+    name: Test (Python ${{ matrix.python-version }} / ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          # Exclude 3.13 on macOS/Windows if not available yet
+          - python-version: "3.13"
+            os: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "backend[dev]"
+
+      - name: Run tests
+        run: pytest -q --tb=short
+        working-directory: ./backend
+
+      - name: Upload coverage (optional)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.python-version }}-${{ matrix.os }}
+          path: backend/test-results.xml
+          retention-days: 7
+
+  security:
+    name: Security Scans
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Required for secret scanning history
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "backend[dev]"
+          pip install pip-audit
+
+      - name: Run pip-audit (dependency vulnerabilities)
+        run: pip-audit --format=json --output=pip-audit-report.json || true
+        continue-on-error: true
+
+      - name: Upload pip-audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pip-audit-report
+          path: pip-audit-report.json
+          retention-days: 30
+
+      - name: Run GitLeaks (secret scanning)
+        uses: gitleaks/gitleaks-action@v2
+        with:
+          args: --verbose --redact
+        continue-on-error: true
+
+      - name: Check for secrets in PR (fail if found)
+        if: github.event_name == 'pull_request'
+        run: |
+          if [ -f gitleaks-report.json ]; then
+            echo "::error::GitLeaks found potential secrets. Check the artifact."
+            exit 1
+          fi
+
+  build-docs:
+    name: Validate Documentation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check required docs exist
+        run: |
+          required_docs=(
+            "README.md"
+            "ARCHITECTURE.md"
+            "DEVELOPMENT_PLAN.md"
+            "TASKS.md"
+            "IMPLEMENTATION_LOG.md"
+            "DECISIONS.md"
+            "COLLABORATION_LOG.md"
+            "SECURITY_REVIEW.md"
+            "KNOWN_ISSUES.md"
+            "TEST_REPORT.md"
+            "docs/api/v1.md"
+            "docs/architecture/README.md"
+            "docs/architecture/agent-protocol.md"
+            "docs/architecture/data-model.md"
+            "docs/architecture/provider-contract.md"
+            "docs/architecture/security.md"
+          )
+          for doc in "${required_docs[@]}"; do
+            if [ ! -f "$doc" ]; then
+              echo "::error::Missing required documentation: $doc"
+              exit 1
+            fi
+          done
+          echo "All required documentation files present."
+
+      - name: Check markdown links (basic)
+        run: |
+          # Simple check for obvious broken internal links
+          find . -name "*.md" -not -path "./.git/*" -not -path "./.venv/*" -exec grep -l "](" {} \; | while read file; do
+            grep -o '\[.*\]([^)]*)' "$file" | while read link; do
+              url=$(echo "$link" | sed -E 's/.*\(([^)]*)\).*/\1/')
+              # Skip external URLs and anchors
+              if [[ "$url" =~ ^https?:// ]] || [[ "$url" =~ ^# ]]; then
+                continue
+              fi
+              # Resolve relative to file directory
+              dir=$(dirname "$file")
+              target="$dir/$url"
+              target=$(realpath -m "$target" 2>/dev/null || echo "")
+              if [ -n "$target" ] && [ ! -e "$target" ]; then
+                echo "::warning file=$file::Potential broken internal link: $url"
+              fi
+            done
+          done
+
+  summary:
+    name: CI Summary
+    needs: [lint-and-typecheck, test, security, build-docs]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check job statuses
+        run: |
+          echo "Job statuses:"
+          echo "lint-and-typecheck: ${{ needs.lint-and-typecheck.result }}"
+          echo "test: ${{ needs.test.result }}"
+          echo "security: ${{ needs.security.result }}"
+          echo "build-docs: ${{ needs.build-docs.result }}"
+          
+          if [[ "${{ needs.lint-and-typecheck.result }}" != "success" ]] || \
+             [[ "${{ needs.test.result }}" != "success" ]] || \
+             [[ "${{ needs.security.result }}" != "success" ]] || \
+             [[ "${{ needs.build-docs.result }}" != "success" ]]; then
+            echo "::error::One or more required jobs failed"
+            exit 1
+          fi
+          echo "All required checks passed!"
