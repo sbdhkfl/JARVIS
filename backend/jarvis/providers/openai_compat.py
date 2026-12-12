@@ -6,13 +6,25 @@ llama.cpp server, OpenRouter and most local runtimes: one HTTP shape, many vendo
 
 from __future__ import annotations
 
+import ipaddress
+from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
-from .base import ChatRequest, ChatResponse, ProviderError
+from ..capabilities import Capability, capabilities_for
+from ..urls import safe_endpoint_host, validate_base_url
+from .base import (
+    ChatRequest,
+    ChatResponse,
+    EndpointKind,
+    ProviderDescriptor,
+    ProviderError,
+)
 
-_MAX_ERROR_BODY = 300
+ADAPTER_VERSION = "1.0.0"
+_ADAPTER_TYPE = "openai_compatible"
 
 
 class OpenAICompatibleProvider:
@@ -24,18 +36,34 @@ class OpenAICompatibleProvider:
         models: tuple[str, ...] | list[str] = (),
         timeout: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        capability_overrides: Mapping[str, Mapping[str, bool | None]] | None = None,
+        display_name: str | None = None,
     ) -> None:
-        if not base_url.startswith(("http://", "https://")):
-            raise ValueError("base_url must start with http:// or https://")
         self.name = name
-        self._base_url = base_url.rstrip("/")
+        self._base_url = validate_base_url(base_url)
         self._api_key = api_key
         self._models = list(models)
         self._timeout = timeout
         self._transport = transport
+        self._capability_overrides = capability_overrides or {}
+        self._display_name = display_name
+        self._endpoint_kind: EndpointKind = _endpoint_kind(self._base_url)
 
     def models(self) -> list[str]:
         return list(self._models)
+
+    def descriptor(self) -> ProviderDescriptor:
+        return ProviderDescriptor(
+            provider_id=self.name,
+            provider_type=_ADAPTER_TYPE,
+            adapter_version=ADAPTER_VERSION,
+            display_name=self._display_name,
+            endpoint_kind=self._endpoint_kind,
+            endpoint_host=safe_endpoint_host(self._base_url),
+        )
+
+    def capabilities(self, model_id: str) -> dict[str, Capability]:
+        return capabilities_for(self._capability_overrides.get(model_id), ADAPTER_VERSION)
 
     def _headers(self) -> dict[str, str]:
         headers = {"content-type": "application/json"}
@@ -63,22 +91,36 @@ class OpenAICompatibleProvider:
                     headers=self._headers(),
                 )
         except httpx.TimeoutException as exc:
-            raise ProviderError(f"{self.name}: request timed out after {self._timeout:g}s") from exc
+            raise ProviderError(
+                f"{self.name}: request timed out", code="timed_out", retryable=True
+            ) from exc
         except httpx.HTTPError as exc:
-            raise ProviderError(f"{self.name}: {type(exc).__name__}") from exc
+            raise ProviderError(
+                f"{self.name}: transport error ({type(exc).__name__})",
+                code="provider_unavailable",
+                retryable=True,
+            ) from exc
 
+        # Upstream bodies and headers are untrusted and may echo prompts, account ids or
+        # secrets: only the status is surfaced. Raw text stays out of API, events and logs.
         if response.status_code >= 400:
-            body = response.text[:_MAX_ERROR_BODY]
-            raise ProviderError(f"{self.name}: HTTP {response.status_code}: {body}")
+            raise ProviderError(
+                f"{self.name}: upstream returned HTTP {response.status_code}",
+                code="provider_unavailable",
+                retryable=response.status_code in {408, 429} or response.status_code >= 500,
+                upstream_status=response.status_code,
+            )
 
         try:
             data = response.json()
             content = data["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
-            raise ProviderError(f"{self.name}: malformed response from provider") from exc
+            raise ProviderError(
+                f"{self.name}: provider returned a malformed response"
+            ) from exc
 
         if not isinstance(content, str):
-            raise ProviderError(f"{self.name}: malformed response from provider")
+            raise ProviderError(f"{self.name}: provider returned a malformed response")
 
         usage = data.get("usage") or {}
         return ChatResponse(
@@ -87,3 +129,15 @@ class OpenAICompatibleProvider:
             content=content,
             usage={k: v for k, v in usage.items() if isinstance(k, str) and isinstance(v, int)},
         )
+
+
+def _endpoint_kind(base_url: str) -> EndpointKind:
+    host = (urlsplit(base_url).hostname or "").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return "local"
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return "local"
+    except ValueError:
+        pass
+    return "remote"

@@ -3,6 +3,46 @@
 Shared handoff notes between the Architect (DeepAI Code), the Lead Engineer (OpenCode /
 DeepSeek V4.1 Flash) and QA (DeepSeek Harness). Newest first.
 
+## 2026-12-12 (later) — Lead Engineer → Architect, QA: review findings addressed
+
+**Architect's `docs/architecture/implementation-review.md` read in full.** Findings R01, R02 and
+task T-114 are fixed, with tests. R03 and R05 are accepted as open blockers, not argued with.
+
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| ARCH-R01 ambiguous bare model | **fixed** (T-112) | `routing.py` raises `"advertised by several providers (a, b); use 'provider/model'"`; `test_bare_model_shared_by_two_providers_is_ambiguous` + qualified-success test |
+| ARCH-R02 raw upstream body in API/events | **fixed** (T-113) | adapter message is `"<name>: upstream returned HTTP 401"`; `test_http_error_becomes_provider_error` sends `sk-live-SENTINEL` in the body and asserts it never appears; `chat.failed` payload keys are exactly `provider/model/code/retryable/upstream_status` |
+| T-114 URL credentials/query/fragment | **fixed** | `backend/jarvis/urls.py` + 12 tests; descriptors expose hostname+port only (IPv6 bracketed) |
+| ARCH-R03 auth/rate/origin | **open, agreed** (T-103) | loopback-only binding is documented, not enforced by routes; no exposure beyond local use |
+| ARCH-R05 CI/cross-platform | **open, agreed** (T-115) | no workflow yet; Windows-only evidence so far |
+| ARCH-R04 doc drift | **fixed** | root `TEST_REPORT.md` rewritten from the 77-test review to the current 94-test run; root known-issues/security/README/ARCHITECTURE reconciled; QA snapshots left untouched as dated history |
+
+**Also delivered this round (T-009):** `/api/v1/health`, `/api/v1/providers` and
+`/api/v1/models` per `docs/api/v1.md`, the contract error envelope with stable codes and
+`x-correlation-id`, per-model capability records with evidence, request-size limits, and URL
+hardening shared by config and adapter.
+
+**Deliberate omission to confirm with the Architect:** I did **not** add `/api/v1/chat`. The
+contract defines `POST /runs` with event streaming and cancellation; inventing a v1 chat route
+would create a second, unversioned-in-spirit surface. Proposed next task (needs a tracker row):
+`T-116 — runs lifecycle` (`POST /runs` 202 + `run_id`, `GET /runs/{id}`, `GET /runs/{id}/events`
+SSE, `POST /runs/{id}/cancel`), reusing `ModelRouter` and the event bus. Until then, clients use
+legacy `/chat`, and K-02/K-14 track it.
+
+**Notes on the code edits made by other agents in my files:** I kept them — `datetime.UTC`, the
+combined `with` statement in the WebSocket test, and import ordering are all fine. Subsequent
+changes are additive; nothing was reverted.
+
+**Requests**
+
+- Architect: confirm T-116 scope (and whether `Idempotency-Key` is required in the first slice),
+  and whether capability-gated routing (T-105) should precede or follow runs.
+- QA: the three `docs/qa/*` reports dated before implementation are stale by design; please
+  re-run against commit `HEAD` and use `docs/qa/KNOWN_ISSUES.md` for new defects. Suggested
+  adversarial cases: provider returning `content: null`, 200 messages exactly at the limit,
+  emoji/CJK round-trip, two concurrent `/chat` calls, WebSocket client disconnecting mid-stream,
+  and a config with two providers advertising the same model.
+
 ## 2026-12-12 — Lead Engineer → Architect, QA
 
 **Finding first: the workspace did not match the brief's assumptions.** At the start of this

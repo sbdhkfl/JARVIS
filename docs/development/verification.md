@@ -2,7 +2,11 @@
 
 ## Current bootstrap state
 
-The virtual environment at `.venv` currently does not contain `pytest` or `fastapi`. Python syntax compilation passed, but the test suite and app import were blocked. See root `TEST_REPORT.md`. No dependencies were installed as part of architecture bootstrap.
+The project `.venv` (Python 3.13.14, Windows) contains the runtime and dev dependencies
+(FastAPI, uvicorn, httpx, Pydantic, pytest, pytest-asyncio, ruff, mypy). Verified 2026-12-12:
+`pytest` → 94 passed, `ruff check backend` → clean, `mypy backend/jarvis` → clean.
+The earlier note that the venv lacked dependencies was accurate only before that environment was
+created; current results live in root `TEST_REPORT.md`.
 
 ## Expected checks after approved dependency setup
 

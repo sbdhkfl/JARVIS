@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ..config import ProviderConfig, Settings
+from ..config import Settings
 from .base import Provider, ProviderError
 from .openai_compat import OpenAICompatibleProvider
 
@@ -45,6 +45,8 @@ def build_registry(settings: Settings) -> ProviderRegistry:
             api_key=cfg.api_key,
             models=cfg.models,
             timeout=settings.request_timeout,
+            capability_overrides=cfg.capabilities,
+            display_name=cfg.display_name,
         )
         for cfg in settings.providers
     ]
@@ -52,9 +54,9 @@ def build_registry(settings: Settings) -> ProviderRegistry:
 
 
 __all__ = [
+    "OpenAICompatibleProvider",
+    "ProviderError",
     "ProviderRegistry",
     "UnknownProvider",
     "build_registry",
-    "OpenAICompatibleProvider",
-    "ProviderError",
 ]

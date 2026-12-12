@@ -4,7 +4,6 @@ import json
 
 import httpx
 import pytest
-
 from jarvis.providers.base import ChatRequest, Message, ProviderError
 from jarvis.providers.openai_compat import OpenAICompatibleProvider
 
@@ -93,10 +92,25 @@ async def test_optional_sampling_fields_omitted_when_none() -> None:
 
 async def test_http_error_becomes_provider_error() -> None:
     def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, text="invalid api key")
+        return httpx.Response(401, text="invalid api key sk-live-SENTINEL")
 
-    with pytest.raises(ProviderError, match="HTTP 401"):
+    with pytest.raises(ProviderError, match="HTTP 401") as caught:
         await make_provider(handler).chat(request())
+
+    assert caught.value.upstream_status == 401
+    assert caught.value.retryable is False
+    assert "sk-live-SENTINEL" not in str(caught.value)
+
+
+async def test_server_error_is_retryable() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="overloaded")
+
+    with pytest.raises(ProviderError) as caught:
+        await make_provider(handler).chat(request())
+
+    assert caught.value.retryable is True
+    assert caught.value.code == "provider_unavailable"
 
 
 async def test_timeout_becomes_provider_error() -> None:
@@ -139,3 +153,43 @@ async def test_models_returns_configured_list() -> None:
 def test_invalid_base_url_rejected() -> None:
     with pytest.raises(ValueError, match="http"):
         OpenAICompatibleProvider("p", "localhost:1234")
+
+def test_loopback_endpoint_is_local() -> None:
+    provider = OpenAICompatibleProvider("p", "http://127.0.0.1:11434/v1", models=("m",))
+    descriptor = provider.descriptor()
+    assert descriptor.endpoint_kind == "local"
+    assert descriptor.endpoint_host == "127.0.0.1:11434"
+
+
+def test_public_endpoint_is_remote() -> None:
+    provider = OpenAICompatibleProvider("p", "https://api.openai.com/v1")
+    assert provider.descriptor().endpoint_kind == "remote"
+
+
+def test_descriptor_never_contains_credentials() -> None:
+    provider = OpenAICompatibleProvider("p", "https://api.example.com/v1", api_key="sk-secret-value")
+    assert "sk-secret-value" not in str(provider.descriptor())
+
+
+def test_capabilities_default_to_adapter_limits() -> None:
+    provider = OpenAICompatibleProvider("p", "http://localhost/v1", models=("m",))
+    assert provider.capabilities("m")["streaming"].supported is False
+    assert provider.capabilities("m")["streaming"].evidence.source == "adapter_static"
+
+
+def test_capability_override_is_marked_user_override() -> None:
+    provider = OpenAICompatibleProvider(
+        "p", "http://localhost/v1", models=("m",), capability_overrides={"m": {"streaming": True}}
+    )
+    capability = provider.capabilities("m")["streaming"]
+    assert capability.supported is True
+    assert capability.evidence.source == "user_override"
+
+def test_adapter_rejects_credentials_in_base_url() -> None:
+    with pytest.raises(ValueError, match="must not embed credentials"):
+        OpenAICompatibleProvider("p", "https://user:sk-live-SENTINEL@api.example.com/v1")
+
+
+def test_adapter_rejects_query_in_base_url() -> None:
+    with pytest.raises(ValueError, match="query or fragment"):
+        OpenAICompatibleProvider("p", "https://api.example.com/v1?token=sk-live-SENTINEL")

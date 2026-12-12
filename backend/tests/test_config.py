@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from jarvis.config import ConfigError, load_settings
 
 
@@ -79,3 +78,63 @@ def test_unknown_provider_key_rejected() -> None:
 def test_bad_timeout_rejected() -> None:
     with pytest.raises(ConfigError, match="JARVIS_REQUEST_TIMEOUT"):
         load_settings({"JARVIS_REQUEST_TIMEOUT": "soon"})
+
+def test_capability_overrides_are_parsed() -> None:
+    env = {
+        "JARVIS_PROVIDERS": json.dumps(
+            [
+                {
+                    "name": "p",
+                    "base_url": "http://localhost:11434/v1",
+                    "models": ["m"],
+                    "capabilities": {"m": {"streaming": True, "vision": None}},
+                }
+            ]
+        )
+    }
+    assert load_settings(env).providers[0].capabilities == {"m": {"streaming": True, "vision": None}}
+
+
+def test_capability_for_unlisted_model_is_rejected() -> None:
+    env = {
+        "JARVIS_PROVIDERS": json.dumps(
+            [
+                {
+                    "name": "p",
+                    "base_url": "http://localhost:11434/v1",
+                    "models": ["m"],
+                    "capabilities": {"other": {"streaming": True}},
+                }
+            ]
+        )
+    }
+    with pytest.raises(ConfigError, match="unknown model"):
+        load_settings(env)
+
+
+def test_unknown_capability_name_is_rejected() -> None:
+    env = {
+        "JARVIS_PROVIDERS": json.dumps(
+            [
+                {
+                    "name": "p",
+                    "base_url": "http://localhost:11434/v1",
+                    "models": ["m"],
+                    "capabilities": {"m": {"telepathy": True}},
+                }
+            ]
+        )
+    }
+    with pytest.raises(ConfigError, match="unknown capability"):
+        load_settings(env)
+
+def test_provider_url_with_credentials_rejected() -> None:
+    env = {"JARVIS_PROVIDERS": json.dumps([{"name": "p", "base_url": "https://u:p@x/v1"}])}
+    with pytest.raises(ConfigError, match="must not embed credentials"):
+        load_settings(env)
+
+
+def test_provider_url_with_query_rejected() -> None:
+    env = {"JARVIS_PROVIDERS": json.dumps([{"name": "p", "base_url": "https://x/v1?key=1"}])}
+    with pytest.raises(ConfigError, match="query or fragment"):
+        load_settings(env)

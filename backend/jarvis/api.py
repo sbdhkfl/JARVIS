@@ -1,37 +1,75 @@
-"""HTTP + WebSocket API."""
+"""HTTP + WebSocket API.
+
+Two surfaces, on purpose:
+- `/api/v1/*`   target contract (docs/api/v1.md): error envelope, provider/model descriptors.
+- `/health`, `/providers`, `/chat`, `/ws/events`   legacy scaffold routes, kept unchanged so
+  existing clients do not break; they will be deprecated on a documented schedule.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Any, Literal
+from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field
+from fastapi import (
+    APIRouter,
+    FastAPI,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, model_validator
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import Response
 
 from . import __version__
 from .config import Settings, load_settings
+from .errors import (
+    V1_PREFIX,
+    ApiError,
+    api_error_handler,
+    http_error_handler,
+    validation_error_handler,
+)
 from .events import EventBus
 from .providers.base import ChatRequest as ProviderChatRequest
-from .providers.base import Message, Provider, ProviderError
-from .providers.registry import ProviderRegistry, build_registry
+from .providers.base import Message, Provider, ProviderDescriptor, ProviderError
+from .providers.registry import ProviderRegistry, UnknownProvider, build_registry
 from .routing import ModelRouter, RouterError
 
 log = logging.getLogger("jarvis.api")
 
+MAX_MESSAGES = 200
+MAX_MESSAGE_CHARS = 100_000
+MAX_TOTAL_CHARS = 400_000
+_CORRELATION_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
 
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
-    content: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
 
 
 class ChatIn(BaseModel):
-    messages: list[ChatMessage] = Field(min_length=1)
-    model: str | None = None
+    messages: list[ChatMessage] = Field(min_length=1, max_length=MAX_MESSAGES)
+    model: str | None = Field(default=None, max_length=200)
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_tokens: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _total_payload_within_budget(self) -> ChatIn:
+        total = sum(len(m.content) for m in self.messages)
+        if total > MAX_TOTAL_CHARS:
+            raise ValueError(f"total message content exceeds {MAX_TOTAL_CHARS} characters")
+        return self
 
 
 class ChatOut(BaseModel):
@@ -66,8 +104,21 @@ def create_app(
     app.state.router = router
     app.state.event_bus = bus
 
-    def default_bus() -> EventBus:
-        return bus
+    @app.middleware("http")
+    async def correlation_id_middleware(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        incoming = request.headers.get("x-correlation-id", "")
+        request.state.correlation_id = incoming if _CORRELATION_ID.match(incoming) else uuid4().hex
+        response = await call_next(request)
+        response.headers["x-correlation-id"] = request.state.correlation_id
+        return response
+
+    app.add_exception_handler(ApiError, api_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(StarletteHTTPException, http_error_handler)  # type: ignore[arg-type]
+
+    # ------------------------------------------------------------------ legacy (unversioned)
 
     @app.get("/health")
     async def health() -> dict[str, object]:
@@ -100,7 +151,15 @@ def create_app(
         try:
             response = await provider.chat(request)
         except ProviderError as exc:
-            bus.publish("chat.failed", provider=provider.name, model=model, error=str(exc))
+            # Only stable, sanitized fields reach the event stream.
+            bus.publish(
+                "chat.failed",
+                provider=provider.name,
+                model=model,
+                code=exc.code,
+                retryable=exc.retryable,
+                upstream_status=exc.upstream_status,
+            )
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
         bus.publish(
@@ -124,14 +183,62 @@ def create_app(
                 while True:
                     try:
                         event = await asyncio.wait_for(queue.get(), timeout=30.0)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         await websocket.send_json({"type": "keepalive"})
                         continue
                     await websocket.send_json(event.to_dict())
             except (WebSocketDisconnect, RuntimeError):
                 return
 
+    # ------------------------------------------------------------------ /api/v1
+
+    v1 = APIRouter(prefix=V1_PREFIX)
+
+    @v1.get("/health")
+    async def v1_health() -> dict[str, Any]:
+        ready = len(registry) > 0
+        return {
+            "status": "ok" if ready else "degraded",
+            "version": __version__,
+            "ready": ready,
+            "subsystems": {
+                "providers": {
+                    "count": len(registry),
+                    "status": "configured" if ready else "unconfigured",
+                },
+                "events": {
+                    "subscribers": bus.subscriber_count,
+                    "dropped": bus.dropped,
+                },
+            },
+        }
+
+    @v1.get("/providers")
+    async def v1_providers() -> list[ProviderDescriptor]:
+        return [provider.descriptor() for provider in registry.all()]
+
+    @v1.get("/models")
+    async def v1_models(provider_id: str | None = None) -> list[dict[str, Any]]:
+        if provider_id is None:
+            providers = registry.all()
+        else:
+            try:
+                providers = [registry.get(provider_id)]
+            except UnknownProvider:
+                raise ApiError("not_found", f"unknown provider: {provider_id}", 404) from None
+        return [
+            {
+                "provider_id": provider.descriptor().provider_id,
+                "model_id": model_id,
+                "capabilities": provider.capabilities(model_id),
+            }
+            for provider in providers
+            for model_id in provider.models()
+        ]
+
+    app.include_router(v1)
     return app
 
 
 app = create_app()
+

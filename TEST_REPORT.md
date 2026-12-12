@@ -1,44 +1,64 @@
 # Test report
 
 **Date:** 2026-12-12
-**Environment:** Windows, Python 3.13.14, pytest 9.2.0, pytest-asyncio 1.5.0,
-FastAPI 0.168.0, httpx 0.29.0, Pydantic 2.14.4. Local `.venv`.
+**Environment:** Windows 11, Python 3.13.14, pytest 9.2.0, pytest-asyncio 1.5.0,
+FastAPI 0.168.0, httpx 0.29.0, Pydantic 2.14.4, ruff 0.17.7, mypy 2.4.1. Project `.venv`.
+
+This file records what was actually executed. It supersedes the bootstrap note that the venv
+lacked dependencies; that note was accurate before the environment was created.
 
 ## Automated suite
-
-Command:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Result:
-
 ```
-47 passed, 1 warning in 1.66s
+94 passed, 1 warning in 1.56s
 ```
 
-The single warning is emitted by third-party code (`fastapi.testclient` importing
-`starlette.testclient`, which prefers `httpx2`). It is not our code and does not affect results.
+The one warning comes from third-party code (`fastapi.testclient` importing
+`starlette.testclient`, which prefers `httpx2`). No test is skipped or xfailed.
 
-| File | Tests | What is covered |
+| File | Tests | Coverage focus |
 | --- | --- | --- |
-| `backend/tests/test_config.py` | 9 | empty env, JSON parsing, trailing-slash normalisation, invalid JSON, non-array, duplicate names, bad scheme, unknown keys, bad timeout |
-| `backend/tests/test_events.py` | 6 | event id/timestamp, fan-out to all subscribers, unsubscribe, overflow drop policy, publish with no subscribers, awaited delivery |
-| `backend/tests/test_routing.py` | 12 | prefix routing, advertised model, shared-model tie-break, unadvertised multi-provider error, single-provider fallback, unknown provider, empty model part, default model, missing default, no providers, registry duplicates |
-| `backend/tests/test_openai_compat.py` | 11 | request mapping, auth header present/absent, omitted optional fields, HTTP 401, timeout, connect error, non-JSON body, empty `choices`, configured model list, bad base URL |
-| `backend/tests/test_api.py` | 9 | `/health`, `/providers`, chat round-trip, provider prefix, unknown provider 400, empty messages 422, no providers 503, provider failure 502, WebSocket receives `chat.completed` |
-| `backend/tests/conftest.py` | — | in-memory `FakeProvider` and app fixtures (no network) |
+| `test_config.py` | 14 | env parsing, provider duplicates, bad JSON/type/scheme/port/credentials/query, timeouts, capability overrides |
+| `test_urls.py` | 10 | base-URL hardening: credentials, query, fragment, missing host, invalid port, IPv6 host rendering |
+| `test_capabilities.py` | 8 | adapter-static defaults, user-override provenance, config validation errors |
+| `test_events.py` | 6 | fan-out, unsubscribe, overflow drop policy, non-blocking publish |
+| `test_openai_compat.py` | 18 | request mapping, auth header presence, sanitized HTTP errors with sentinel secret, retryability, timeouts, malformed bodies, descriptor/endpoint kind, URL rejection |
+| `test_routing.py` | 14 | qualified routing, unique bare model, **ambiguous bare model error**, single-provider fallback, default model, registry rules |
+| `test_api.py` | 10 | legacy routes: health, providers, chat 200/400/502/503/422, WebSocket event delivery, `chat.failed` payload contains no message body |
+| `test_api_v1.py` | 14 | `/api/v1/health` ok/degraded, descriptors without secrets, `/api/v1/models` capabilities + evidence, 404 envelope, correlation-id echo/replacement, validation envelope, legacy error shape preserved, payload limits |
 
-## Manual verification (not part of the suite)
+## Static quality gates
 
-| Check | Result |
+```powershell
+.\.venv\Scripts\python.exe -m ruff check backend
+.\.venv\Scripts\python.exe -m mypy --ignore-missing-imports --disallow-untyped-defs --warn-unused-ignores backend/jarvis
+```
+
+| Gate | Result |
 | --- | --- |
-| `uvicorn jarvis.api:app` with no providers | starts cleanly; `/health` → `{"status":"ok",...,"providers":[]}`; `/providers` → `[]`; `/chat` → 503 |
-| Full chat over real TCP against a stub OpenAI-compatible server | `/providers` → `[{"name":"local","models":["stub-model"]}]`; `/chat` → `{"content":"stub says: status report","model":"stub-model","provider":"local","usage":{"total_tokens":5}}` |
+| ruff | `All checks passed!` |
+| mypy | `Success: no issues found in 12 source files` |
 
-## Not covered yet
+## Manual verification over real TCP (not part of the suite)
 
-No test exercises a real third-party LLM endpoint (no API keys on this machine), the
-WebSocket endpoint under concurrent load, or any part of the frontend, memory, voice, vision,
-agent or automation layers — none of those exist yet. See `KNOWN_ISSUES.md`.
+Server: `uvicorn jarvis.api:app --host 127.0.0.1 --port 8767`, provider pointed at a local
+OpenAI-compatible stub, with a capability override for `streaming`.
+
+| Request | Observed |
+| --- | --- |
+| `GET /api/v1/health` | `{"status":"ok","version":"0.1.0","ready":true,"subsystems":{"providers":{"count":1,"status":"configured"},"events":{"subscribers":0,"dropped":0}}}` |
+| `GET /api/v1/providers` | descriptor with `provider_type=openai_compatible`, `endpoint_kind=local`, `endpoint_host=127.0.0.1:8799`, no credential fields |
+| `GET /api/v1/models` | `streaming.supported=True` with `evidence.source=user_override`; `vision.supported=False` with `adapter_static` |
+| `GET /api/v1/models?provider_id=ghost` | `404` |
+| `POST /chat` (legacy) | `{"content":"stub says: v1 check","model":"stub-model","provider":"local","usage":{"total_tokens":5}}` |
+
+## Not covered
+
+No third-party model endpoint was called (no API keys here); the stub speaks the same wire
+format but is not a vendor. No concurrent-load, cancellation, auth, frontend, memory, voice,
+vision, agent or automation tests exist yet — those components are not implemented. Linux/macOS
+runs and CI are not demonstrated (T-115 / ARCH-R05). See `KNOWN_ISSUES.md`.

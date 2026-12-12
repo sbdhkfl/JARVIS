@@ -23,10 +23,12 @@ config — acceptable, `jarvis.api:app` still provides the default instance for 
 ## ADR-003 — Routing never guesses across vendors
 
 **Context.** Silent misrouting sends a user's prompt to the wrong vendor under the wrong key.
-**Decision.** `provider/model` is explicit; a bare model must be advertised by a provider, or
-be resolvable because exactly one provider is configured. Otherwise `400`.
-**Tradeoff.** Users with several providers must name the provider when they use a model that
-is not in the config's `models` list. Clear error message mitigates it.
+**Decision.** `provider/model` is explicit. A bare model resolves only when exactly one
+advertised provider offers it, or when exactly one provider is configured at all. A name
+advertised by several providers is an error requiring `provider/model`; config order is never a
+tie-break (enforced by T-112 after ARCH-R01).
+**Tradeoff.** Users with several providers must qualify models that are not uniquely advertised.
+Clear error message mitigates it.
 
 ## ADR-004 — Event bus drops instead of blocking
 
@@ -50,3 +52,45 @@ overhead on the other.
 **Decision.** Dependencies installed into a project-local `.venv`; `pyproject.toml` exists for
 future `pip install -e .` but nothing is published or deployed.
 **Tradeoff.** CI and Linux verification still pending (K-11).
+
+## ADR-007 — Begin with a modular monolith
+
+**Decision owner:** Chief Architect. **Status:** Accepted; team review requested.
+
+Start with one local backend process organized into explicit transport, application/domain,
+provider/tool/platform adapter and persistence modules. Split a module into another process
+only when a concrete isolation, lifecycle, reliability or scaling requirement justifies it.
+
+**Tradeoff.** This keeps local deployment and testing simpler and reduces network surfaces,
+but requires dependency boundaries, bounded work, cancellation and worker isolation to avoid
+coupling or process contention. Full context and alternatives: [`docs/decisions/ADR-007-modular-monolith.md`](docs/decisions/ADR-007-modular-monolith.md).
+
+## ADR-008 — Capability metadata is adapter-static by default, overrides are reported
+
+**Context.** `docs/architecture/provider-contract.md` requires per-model capability records with
+provenance; nothing may claim a capability the adapter cannot deliver.
+**Decision.** Each capability is `true`/`false`/`null` plus evidence. Defaults come from the
+adapter (`adapter_static`, `verified`): streaming, vision, embeddings, tool calling, structured
+output and audio are `false` today because the adapter does not implement them. A config
+override is recorded as `user_override`/`reported` and is never presented as verified.
+**Tradeoff.** Capability-aware routing (T-105) cannot select a "streaming" model until an
+adapter implements streaming — the honest state, not a blocker.
+
+## ADR-009 — `/api/v1` is added beside the legacy routes, not instead of them
+
+**Context.** `docs/api/v1.md` defines the target contract (`/api/v1`, error envelope, runs) but
+also forbids silently changing existing response formats.
+**Decision.** v1 lives under `/api/v1` with the contract envelope; `/health`, `/providers`,
+`/chat` and `/ws/events` keep their current shapes until a documented deprecation period ends.
+No v1 chat route is invented: the contract defines `/runs`.
+**Tradeoff.** Two surfaces to maintain briefly; the alternative (breaking local clients) is worse.
+
+## ADR-010 — Upstream provider bodies never cross the adapter boundary
+
+**Context.** ARCH-R02: provider/proxy error bodies can echo prompt text, account ids or tokens.
+**Decision.** The adapter maps failures to `ProviderError(message, code, retryable,
+upstream_status)` where the message contains at most the provider name and HTTP status. The API
+returns that safe message; `chat.failed` events carry only `provider`, `model`, `code`,
+`retryable`, `upstream_status`.
+**Tradeoff.** Less debugging detail from upstream. If diagnostics are needed later, add an
+opt-in, redacted debug channel — never the raw body in default paths.

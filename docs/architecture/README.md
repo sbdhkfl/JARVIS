@@ -44,7 +44,7 @@ The existing `EventBus` is process-local, non-durable and drops newest on queue 
 - Provider and tool interfaces are internal versioned contracts and have adapter conformance tests.
 - Additive optional fields are preferred; behavior changes require migration/deprecation notes. Unknown fields are rejected at trust boundaries unless a specific extension point permits them.
 - Use stable IDs, UTC timestamps, normalized error codes, correlation IDs and explicit capability values.
-- See [`../api/v1.md`](../api/v1.md), [`provider-contract.md`](provider-contract.md), [`data-model.md`](data-model.md), [`security.md`](security.md), and [`agent-protocol.md`](agent-protocol.md).
+- See [`../api/v1.md`](../api/v1.md), [`provider-contract.md`](provider-contract.md), [`data-model.md`](data-model.md), [`security.md`](security.md), [`agent-protocol.md`](agent-protocol.md), and the evidence-based [`implementation-review.md`](implementation-review.md). The modular-monolith decision is recorded in [`../decisions/ADR-007-modular-monolith.md`](../decisions/ADR-007-modular-monolith.md).
 
 ## 6. Cross-platform requirements
 

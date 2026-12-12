@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-
 from jarvis.config import ProviderConfig, Settings
 from jarvis.providers.openai_compat import OpenAICompatibleProvider
 from jarvis.providers.registry import ProviderRegistry, UnknownProvider, build_registry
@@ -31,11 +30,19 @@ def test_bare_model_matches_advertising_provider() -> None:
     assert model == "m2"
 
 
-def test_bare_model_shared_by_two_providers_uses_config_order() -> None:
+def test_bare_model_shared_by_two_providers_is_ambiguous() -> None:
     a = FakeProvider("a", ("shared",))
     b = FakeProvider("b", ("shared",))
-    provider, _ = make_router(a, b).resolve("shared")
-    assert provider is a
+    with pytest.raises(RouterError, match="advertised by several providers"):
+        make_router(a, b).resolve("shared")
+
+
+def test_ambiguous_bare_model_is_resolved_by_qualified_name() -> None:
+    a = FakeProvider("a", ("shared",))
+    b = FakeProvider("b", ("shared",))
+    provider, model = make_router(a, b).resolve("b/shared")
+    assert provider is b
+    assert model == "shared"
 
 
 def test_unknown_bare_model_with_two_providers_is_an_error() -> None:

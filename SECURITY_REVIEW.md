@@ -1,38 +1,47 @@
 # Security review
 
-Scope: Phase 0 backend. Reviewed 2026-12-12 by the Lead Engineer. This is a first-party
-review, **not** the independent QA sign-off.
+Scope: Phase 0 backend plus T-009/T-112/T-113/T-114, reviewed 2026-12-12 by the Lead Engineer.
+This is a first-party review; the independent review lives in
+`docs/architecture/implementation-review.md` and `docs/qa/`.
 
 ## Controls in place
 
 | Control | Where | Detail |
 | --- | --- | --- |
 | No hardcoded credentials | whole repo | Keys come only from `JARVIS_PROVIDERS` at runtime |
-| No secret logging | `config.py`, `api.py`, `openai_compat.py` | `api_key` is never logged, returned or embedded in an exception message |
-| Secrets out of serialised output | `api.py` response models | `/providers` returns name and model list only |
-| Bounded error text | `openai_compat.py` | Upstream error bodies truncated to 300 characters |
-| Input validation | `config.py`, `api.py` | Pydantic `extra="forbid"`, min length on messages, temperature 0–2, positive `max_tokens`, http(s)-only base URLs |
-| No credential in URLs | `openai_compat.py` | Bearer header, never a query parameter |
-| Request timeouts | `config.py`, `openai_compat.py` | Default 60 s, configurable; timeout and transport errors become 502 not hangs |
+| No credential in URLs | `urls.py` | userinfo, query, fragment, invalid port rejected at config *and* adapter boundaries |
+| Secrets out of descriptors | `providers/*`, `/api/v1/providers` | hostname+port only; no path, userinfo or key |
+| No secret logging | `config.py`, `api.py`, `openai_compat.py` | `api_key` is never logged, returned or included in exceptions |
+| Upstream body redaction | `providers/openai_compat.py` | error message carries provider name + HTTP status only; raw body, headers and prompt never cross the adapter (ADR-010, T-113) |
+| Sanitized failure events | `api.py` | `chat.failed` = `provider`, `model`, `code`, `retryable`, `upstream_status` — no free text |
+| Stable error envelope | `errors.py` | 12 contract codes; no stack traces or internal paths in v1 responses |
+| Correlation ids | `api.py` | client value accepted only if `[A-Za-z0-9._-]{1,128}`, else regenerated; echoed to the client |
+| Input validation | `config.py`, `api.py` | Pydantic `extra="forbid"`; ≤200 messages; ≤100k chars per message; ≤400k chars total; temperature 0–2; positive `max_tokens`; model id ≤200 chars |
+| Request timeouts | `config.py`, `openai_compat.py` | default 60 s; timeout/transport failures become sanitized 502s, never hangs |
+| No silent model misrouting | `routing.py` | ambiguous bare models rejected; prompts cannot be sent to the wrong vendor by config order |
+
+Adversarial tests already in the suite: sentinel secret inside an upstream 401 body
+(`test_http_error_becomes_provider_error`, `test_provider_failure_event_carries_only_sanitized_fields`),
+credential-bearing provider URLs (`test_urls.py`, `test_config.py`), and unsafe correlation-id
+replacement (`test_correlation_id_replaces_unsafe_value`).
 
 ## Gaps that must close before any non-localhost use
 
-1. **No authentication or authorisation.** Every route is open. Chat costs money via the
-   user's own API keys, so an exposed port is a direct billing risk. This is T-103 and is a
-   release blocker for anything beyond `127.0.0.1`.
-2. **No transport security.** The server speaks plain HTTP; TLS termination is expected from
-   a local reverse proxy for now.
-3. **No rate limiting or request-size limits.** Large `messages` arrays are accepted; a
-   `max_body_bytes` limit should be added with T-103.
-4. **Unauthenticated WebSocket.** `/ws/events` streams event metadata (provider, model,
-   token usage) to any local client.
-5. **No CORS policy.** Default (no cross-origin headers) is safe today, but must be set
-   deliberately once the React dashboard is served from a different origin.
-6. **Event payloads flow to every client.** Once events carry message content, a
-   multi-client setup needs per-session scoping.
+1. **No authentication or authorisation** (T-103). Every route is open; chat spends the user's
+   credits. Release blocker for anything beyond `127.0.0.1`.
+2. **No Host/Origin validation.** A local browser page can reach the loopback service; needs
+   origin checks plus a per-install client token before a browser UI ships.
+3. **No rate limiting or concurrency bound.** Payload size is limited; request rate is not.
+4. **Unauthenticated WebSocket.** `/ws/events` streams run metadata to any local client.
+5. **No CORS policy.** Default (no cross-origin headers) is safe but must be set deliberately
+   when the dashboard runs from another origin.
+6. **No TLS.** Plain HTTP; TLS termination is expected from a local proxy until pairing exists.
+7. **Event contents will need scoping.** Once events carry message deltas, a multi-client setup
+   needs per-session scoping.
 
-## Browser/desktop automation (future)
+## Not yet applicable
 
-Not implemented. When it lands, tool execution must sit behind an explicit per-tool
-allow-list, a user-visible confirmation for destructive actions, and a dry-run mode. Audio
-and screen capture need explicit consent prompts and an off switch.
+Tool execution, sandboxing, approvals, screen/audio capture and automation are not implemented.
+When they land, `docs/architecture/security.md` requires: typed proposals, policy checks
+independent of the model, action-bound expiring approvals, sandboxed execution with limits, and
+deny-by-default when a secure sandbox is unavailable.

@@ -2,6 +2,46 @@
 
 Newest first. Every entry: what changed, why, files, verification.
 
+## 2026-12-12 (later) — API v1 foundation + architect review fixes (T-009, T-112, T-113, T-114)
+
+**Context.** The Chief Architect's specification set (`docs/architecture/`, `docs/api/v1.md`)
+and the Phase 0 conformance review (`docs/architecture/implementation-review.md`) landed while
+Phase 0 was being finished. The review raised two P1 findings against my code — ambiguous bare
+model routing (ARCH-R01) and raw upstream error bodies reaching the API and event stream
+(ARCH-R02) — plus a URL-hygiene task (T-114).
+
+**What changed**
+
+| Area | File | Notes |
+| --- | --- | --- |
+| Error envelope | `backend/jarvis/errors.py` | 12 stable codes from `docs/api/v1.md`; `ApiError`; handlers for `ApiError`, `RequestValidationError`, `StarletteHTTPException`; envelope applies to `/api/v1` only so legacy bodies keep their shape |
+| Correlation ids | `backend/jarvis/api.py` | `x-correlation-id` accepted when safe (`[A-Za-z0-9._-]{1,128}`), generated otherwise, echoed on every response and included in v1 errors |
+| Capability records | `backend/jarvis/capabilities.py` | per-model `supported: true/false/null` plus evidence (`source`, `confidence`, `adapter_version`); adapter-static limits default to `false` (verified), config overrides recorded as `user_override`/`reported` |
+| Provider descriptors | `backend/jarvis/providers/{base,openai_compat}.py` | `descriptor()` and `capabilities()` on the provider protocol; safe endpoint summary (hostname+port only, local/remote classification) |
+| URL hardening (T-114) | `backend/jarvis/urls.py` | rejects userinfo, query, fragment, missing host and invalid ports at config and adapter boundaries; `safe_endpoint_host` renders IPv6 correctly |
+| Ambiguity fix (T-112) | `backend/jarvis/routing.py` | a bare model advertised by more than one provider now raises "advertised by several providers … use provider/model"; config order is no longer a tie-break |
+| Error redaction (T-113) | `backend/jarvis/providers/openai_compat.py` | upstream bodies are never embedded; `ProviderError` carries `code`, `retryable`, `upstream_status`; API detail is `"<provider>: upstream returned HTTP 401"`; `chat.failed` publishes only `provider`, `model`, `code`, `retryable`, `upstream_status` |
+| v1 routes | `backend/jarvis/api.py` | `GET /api/v1/health` (ok/degraded + subsystems), `GET /api/v1/providers`, `GET /api/v1/models?provider_id=` |
+| Payload limits | `backend/jarvis/api.py` | ≤200 messages, ≤100k chars each, ≤400k chars total, model id ≤200 chars |
+| Config | `backend/jarvis/config.py` | `display_name`, per-model `capabilities` with validation against `models` |
+
+**Verification**
+
+- `pytest` → **94 passed, 1 third-party warning**.
+- `ruff check backend` → clean; `mypy … backend/jarvis` → clean on 12 files.
+- Live TCP smoke (uvicorn + local OpenAI-compatible stub): v1 health ok, descriptor shows
+  `endpoint_host=127.0.0.1:8799` with no credentials, capability override surfaces as
+  `user_override`, unknown provider → 404, legacy `/chat` still works.
+
+**Deliberate gaps**
+
+- `/api/v1` has no run endpoints yet: `POST /runs`, `GET /runs/{id}`, SSE events and cancel are
+  the next task (T-116, to be added to the tracker). `/api/v1/chat` was not invented because the
+  contract defines runs instead.
+- `capabilities` currently report `false` for streaming/tools/vision/embeddings because the
+  adapter genuinely cannot do them; they become meaningful with T-101/T-104/T-105.
+- No auth yet (T-103); still loopback-only.
+
 ## 2026-12-12 — Phase 0 core backend (T-001 … T-008)
 
 **Context.** The workspace `C:\Users\sbdhk\Downloads\JARVIS` was empty: no git repository,

@@ -10,7 +10,10 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .capabilities import validate_overrides
+from .urls import validate_base_url
 
 
 class ConfigError(RuntimeError):
@@ -24,6 +27,10 @@ class ProviderConfig(BaseModel):
     base_url: str
     api_key: str | None = None
     models: tuple[str, ...] = ()
+    display_name: str | None = None
+    # model_id -> capability name -> true/false/null. Anything omitted keeps the
+    # adapter-static value (see capabilities.py).
+    capabilities: dict[str, dict[str, bool | None]] = {}
 
     @field_validator("name")
     @classmethod
@@ -35,9 +42,12 @@ class ProviderConfig(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _http_url(cls, value: str) -> str:
-        if not value.startswith(("http://", "https://")):
-            raise ValueError("base_url must start with http:// or https://")
-        return value.rstrip("/")
+        return validate_base_url(value)
+
+    @model_validator(mode="after")
+    def _capabilities_reference_known_models(self) -> ProviderConfig:
+        validate_overrides(self.capabilities, self.models)
+        return self
 
 
 class Settings(BaseModel):
@@ -90,3 +100,4 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         )
     except ValueError as exc:
         raise ConfigError(f"invalid configuration: {exc}") from exc
+

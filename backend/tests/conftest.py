@@ -3,10 +3,15 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from jarvis.api import create_app
+from jarvis.capabilities import Capability, capabilities_for
 from jarvis.config import Settings
-from jarvis.providers.base import ChatRequest, ChatResponse, ProviderError
+from jarvis.providers.base import (
+    ChatRequest,
+    ChatResponse,
+    ProviderDescriptor,
+    ProviderError,
+)
 
 
 class FakeProvider:
@@ -27,6 +32,17 @@ class FakeProvider:
 
     def models(self) -> list[str]:
         return list(self._models)
+
+    def descriptor(self) -> ProviderDescriptor:
+        return ProviderDescriptor(
+            provider_id=self.name,
+            provider_type="fake",
+            adapter_version="0.0.0",
+            endpoint_kind="local",
+        )
+
+    def capabilities(self, model_id: str) -> dict[str, Capability]:
+        return capabilities_for(None, "0.0.0")
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
         self.calls.append(request)

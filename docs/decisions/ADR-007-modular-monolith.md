@@ -1,8 +1,9 @@
-# ADR-0001: Begin with a Modular Monolith
+# ADR-007: Begin with a Modular Monolith
 
 - **Status:** Accepted
 - **Date:** 2026-12-12
-- **Decision owners:** Chief Architect; team review pending
+- **Decision owner:** Chief Architect
+- **Team review:** Requested; implementation must preserve module boundaries.
 
 ## Context
 
