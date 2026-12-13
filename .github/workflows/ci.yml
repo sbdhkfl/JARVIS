@@ -116,7 +116,7 @@ jobs:
       # Secret scanning fails the job when a secret is committed. No report file is
       # produced by the action, so there is nothing to parse afterwards.
       - name: Run GitLeaks (secret scanning)
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
