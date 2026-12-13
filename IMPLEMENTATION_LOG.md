@@ -2,7 +2,125 @@
 
 Newest first. Every entry: what changed, why, files, verification.
 
-## 2026-12-12 (latest, Lead Engineer) — T-118 config-error redaction, `/chat` boundary, CI repair, packaging
+## 2026-12-13 (ARCH) — CI portability fixes, Phase 1 order decision, Tauri deferred
+
+**Changes.**
+
+- **CI failures fixed before the first push (T-115).** Reading `test_phase1_adversarial.py` showed
+  it could not pass on the declared matrix: `from tests.conftest import FakeProvider` raises
+  `ModuleNotFoundError` because `conftest.py` is never a submodule (23 of 24 tests); `test_emoji…`
+  put astral emoji directly in source (raw surrogates → `UnicodeEncodeError` at the HTTP boundary);
+  and the Hypothesis-optional fallback could not pass, because without Hypothesis two property
+  tests keep their signatures and the "unwrapped" stubs run them with zero arguments. A python
+  probe over the router's case space also showed the Hypothesis branch would fail on CI's Ubuntu
+  legs where Hypothesis *is* installed (ADR-003 rejects ambiguous bare models before capability
+  filtering, and 3-provider unadvertised models raise `RouterError`). The property tests now assert
+  the safety property (never route to a provider lacking a required capability; ambiguous names are
+  rejected; qualified names are still capability-checked). `whitelist_categories` (removed in
+  current Hypothesis) is selected by feature detection.
+- `pyproject.toml`: dev extra gains `hypothesis>=6`; `pythonpath` gains `backend/tests` so the
+  optional branch can import `conftest`; workflow runs `pytest -p no:cacheprovider`.
+- `config.py`: version shim for Pydantic `validate_by_name` (see ADR-013 "Open for review").
+- **ADR-013** records the Phase 1 order **T-102 → T-101 → T-104**, the T-104 constraints
+  (`httpx` only, no vendor SDKs, evidence-based capabilities) and open items.
+
+**Files.** `backend/tests/test_phase1_adversarial.py`, `backend/tests/test_config.py`,
+`backend/jarvis/config.py`, `pyproject.toml`, `.github/workflows/ci.yml`, `DECISIONS.md`, `TASKS.md`,
+`DEVELOPMENT_PLAN.md`, `docs/decisions/ADR-013-phase1-work-order.md`, `COLLABORATION_LOG.md`.
+
+**Follow-up, same day — a real defect found by reading the CI property test.** `ModelRouter` had no
+capability filter: with two providers advertising `shared`, a request requiring `streaming` failed
+even when exactly one provider supported it, although the QA contracts and the property test
+assumed the filter. Cause: ADR-003 rejects ambiguity *before* capabilities are consulted, and no
+adapter has a `true` capability (ADR-008) so the path was never exercised. Fix (ADR-014):
+`resolve(..., allow_guess=True)` narrows an ambiguous bare name to the providers that satisfy all
+required capabilities; zero or several still raise ambiguity, and `provider/model` stays checked.
+Also (ADR-015): `FakeProvider` now reports declared support as `reported` via
+`capabilities.test_only_capabilities()`, because no model can be trusted yet; the property tests
+were reading a state the product forbids. Files: `routing.py`, `capabilities.py`, `conftest.py`,
+`test_routing.py` (+4 tests).
+
+**Verification (Windows, `.venv` Python 3.13.14).** `pytest backend/tests` → **183 passed**, one
+third-party Starlette warning. `ruff check backend` clean; `mypy backend/jarvis` clean. Hypothesis is
+**not installed** in this `.venv`: installing it is refused by the sandbox (`pip` cannot write its
+temp unpack files), so the property tests were exercised only through the no-Hypothesis branch and
+the router probe; the Hypothesis branch itself has **not been executed**. No test was run on Linux
+or macOS — T-115 stays unproven until the workflow runs on GitHub (no remote is configured and
+`gh` is not installed).
+
+## 2026-12-12 — T-117 local request hardening (remote exposure remains open)
+
+**Changes.** Added ASGI middleware that rejects non-loopback peers, non-local/mismatched Host and
+Origin values, and duplicate Host/Origin headers. Added bounded per-peer rate and in-flight limits,
+with configurable defaults (`JARVIS_RATE_LIMIT_PER_MINUTE=120`,
+`JARVIS_MAX_CONCURRENT_REQUESTS=20`). Browser WebSockets now exchange a short-lived, one-use,
+peer-bound ticket from bearer-protected `POST /api/v1/ws-ticket`, carried in a subprotocol rather
+than a URL. Updated the API/security contract and ADR-011/T-117 decision notes. T-117 stays
+in-progress: the middleware cannot enforce Uvicorn's socket bind, remote pairing is not implemented,
+and proxy deployment has not been reviewed; do not expose this service beyond loopback.
+
+**Files.** `backend/jarvis/security.py`, `backend/jarvis/api.py`, `backend/jarvis/config.py`,
+`backend/tests/test_security.py`, `backend/tests/test_config.py`, `TASKS.md`, `DECISIONS.md`,
+`README.md`, `SECURITY_REVIEW.md`, `TEST_REPORT.md`, `docs/api/v1.md`,
+`docs/architecture/security.md`, `docs/qa/TEST_REPORT.md`.
+
+**Verification.** `.venv/Scripts/python.exe -m pytest backend/tests` → **178 passed**, one
+third-party Starlette/httpx deprecation warning. New security tests cover ASGI duplicate headers,
+loopback/Host/Origin rejection, configured rate limiting, ticket peer binding, expiry, one-use
+consumption, and the browser handshake. `ruff check backend` clean; `mypy backend/jarvis` clean on
+15 source files; `git diff --check` exits 0 (Git reports existing LF/CRLF conversion warnings).
+No real network/proxy deployment, OS bind enforcement, remote pairing, or cross-platform CI is
+claimed.
+
+## 2026-12-12 (Architect review follow-up) — fail closed on unsupported session IDs
+
+**Findings and changes.** The run request accepted `session_id` but the run store had no session owner
+or authorization model. Non-null values now return a validation error until ownership checks exist;
+`docs/api/v1.md`, `TASKS.md`, `KNOWN_ISSUES.md` and the security review distinguish the target
+contract from this first-slice behavior. Corrected the dev-mode wording: `JARVIS_DEV=1` bypasses
+authentication but does not enforce loopback binding. The defensive provider-exception boundary is
+intentionally broad so arbitrary adapters cannot leave runs stuck; Ruff is suppressed only at that
+boundary with the rationale in code.
+
+**Verification.** `.venv/Scripts/python.exe -m pytest` → **162 passed**, one third-party warning;
+`ruff check backend` clean; `mypy` clean on 14 source files. Hypothesis is absent from the dev
+environment and dependency list, so its two conditional property tests are not collected. No GitHub
+Actions run or cross-platform result is claimed (T-115 remains open).
+
+## 2026-12-12 (latest, Lead Engineer) — T-105 capability routing, T-116 runs API, mandatory auth
+
+**Context.** ARCH's final sync set the order T-105 → T-116 → T-117: capability-gated routing first
+because a run needs a model choice, then the runs API with a mandatory `Idempotency-Key` and
+in-memory state, then the token policy. All three landed in one slice.
+
+**What changed**
+
+| Area | File | Notes |
+| --- | --- | --- |
+| Capability routing (T-105) | `backend/jarvis/routing.py` | `ModelRouter.resolve(model, required=…)` raises `CapabilityError(code)` — `capability_unknown` for a name the adapter does not know, `capability_unsupported` for `False`/`None` (fail closed); no separate check duplicated in the API |
+| Runs API (T-116) | `backend/jarvis/runs.py`, `backend/jarvis/api.py`, `backend/jarvis/limits.py` | `Run`/`RunStore` with immutable terminal states; `POST /api/v1/runs` (202, `Location`, `idempotent-replay`), `GET /runs/{id}`, SSE `GET /runs/{id}/events` with versioned envelopes + keepalives, idempotent `POST /runs/{id}/cancel`; shared payload limits moved to `limits.py` |
+| Run safety | `backend/jarvis/api.py` | `Idempotency-Key` required (8–128 `[A-Za-z0-9._~-]`); same key + different body → `409`; `tool_policy` accepts only `disabled`; capability check happens before the provider call |
+| Mandatory auth (T-117 part 1) | `backend/jarvis/config.py` | `Settings.dev_mode`; `load_settings()` requires `JARVIS_CLIENT_TOKEN` unless `JARVIS_DEV=1`; token remains ≥32 chars, constant-time compared, never echoed; ADR-011 updated |
+| Tests | `backend/tests/{conftest,test_runs,test_routing,test_config}.py` | FakeProvider gains `delay`, `error_code` and `capability_overrides`; runs, capability and token-policy coverage; `conftest.py` sets `JARVIS_DEV=1` before app import |
+
+**Verification**
+
+- `pytest` → **136 passed**, 1 third-party warning (no skips/xfails).
+- `ruff check backend` → clean; `mypy` → clean, 14 source files.
+- Live TCP smoke against a local OpenAI-compatible stub: `POST /runs` → 202 queued, poll →
+  succeeded with content, SSE shows `run.started` + `run.completed`, same-key replay returns the
+  same id with `idempotent-replay: true`, unauth `GET /runs/{id}` → 401.
+- Direct config check: `load_settings({})` raises a safe `ConfigError`; `JARVIS_DEV=1` starts
+  tokenless.
+
+**Deliberate gaps**
+
+- Runs are in-memory and unbounded (K-18); SSE has no `Last-Event-ID` replay (K-19). T-102 owns
+  persistence.
+- Host/Origin validation, rate limits and pairing are still T-117; bots and browsers should stay
+  on loopback until then.
+
+## 2026-12-12 — T-118 config-error redaction, `/chat` boundary, CI repair, packaging
 
 **Context.** QA/Architect filed T-118 (Pydantic's validation preview echoes the rejected provider
 URL, including any pasted credential) and left a CI workflow that could not have worked: it
@@ -30,7 +148,8 @@ config), uploaded a junit file that was never produced, and had a dead post-gitl
 
 **Deliberate gaps**
 
-- Runs API (T-116) still absent; auth remains opt-in (T-117). Both are documented, not hidden.
+- At the time of this entry: Runs API (T-116) was absent and auth was opt-in. Both changed in the
+  next entry; the limitations were documented while they existed, not hidden.
 
 ## 2026-12-12 (latest) — CI/CD pipeline (T-115)
 
