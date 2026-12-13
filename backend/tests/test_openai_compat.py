@@ -5,7 +5,10 @@ import json
 import httpx
 import pytest
 from jarvis.providers.base import ChatRequest, Message, ProviderError
-from jarvis.providers.openai_compat import OpenAICompatibleProvider
+from jarvis.providers.openai_compat import (
+    MAX_RETRY_PAYLOAD_BYTES,
+    OpenAICompatibleProvider,
+)
 
 
 def make_provider(handler, **kwargs) -> OpenAICompatibleProvider:
@@ -55,7 +58,10 @@ async def test_successful_chat_maps_request_and_response() -> None:
     assert result.content == "hello"
     assert result.model == "gpt-x-2026"
     assert result.provider == "openai"
-    assert result.usage == {"total_tokens": 7}
+    # A gateway that reports only totals gets clearly-labelled estimates beside them (T-104).
+    assert result.usage["total_tokens"] == 7
+    assert result.usage["prompt_tokens_estimated"] == 1
+    assert result.usage["completion_tokens_estimated"] == 2
 
 
 async def test_no_api_key_means_no_authorization_header() -> None:
@@ -199,3 +205,123 @@ def test_adapter_rejects_credentials_in_base_url() -> None:
 def test_adapter_rejects_query_in_base_url() -> None:
     with pytest.raises(ValueError, match="query or fragment"):
         OpenAICompatibleProvider("p", "https://api.example.com/v1?token=sk-live-SENTINEL")
+
+
+# ------------------------------------------------------------------ T-104: transient retry
+
+
+def counting_provider(statuses: list[int], **kwargs) -> tuple[OpenAICompatibleProvider, dict]:
+    calls: dict = {"count": 0}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        status = statuses[min(calls["count"], len(statuses)) - 1]
+        if status == 200:
+            return httpx.Response(
+                200, json={"choices": [{"message": {"content": "recovered"}}], "model": "gpt-x"}
+            )
+        return httpx.Response(status, text="sk-live-SENTINEL must never be echoed")
+
+    return make_provider(handler, retry_backoff=0.0, **kwargs), calls
+
+
+async def test_transient_429_is_retried_once() -> None:
+    provider, calls = counting_provider([429, 200])
+    result = await provider.chat(request())
+    assert calls["count"] == 2
+    assert result.content == "recovered"
+
+
+async def test_retry_gives_up_after_the_configured_attempts() -> None:
+    provider, calls = counting_provider([429, 429, 429])
+    with pytest.raises(ProviderError) as caught:
+        await provider.chat(request())
+    assert calls["count"] == 2  # one retry by default
+    assert caught.value.upstream_status == 429
+    assert caught.value.retryable is True
+    assert "sk-live-SENTINEL" not in str(caught.value)
+
+
+async def test_server_error_is_not_retried() -> None:
+    # 5xx may have reached the model already: replaying it could double-bill or double-act.
+    provider, calls = counting_provider([500, 200])
+    with pytest.raises(ProviderError) as caught:
+        await provider.chat(request())
+    assert calls["count"] == 1
+    assert caught.value.retryable is True
+
+
+async def test_client_error_is_not_retried_and_not_retryable() -> None:
+    provider, calls = counting_provider([400, 200])
+    with pytest.raises(ProviderError) as caught:
+        await provider.chat(request())
+    assert calls["count"] == 1
+    assert caught.value.retryable is False
+
+
+async def test_retry_can_be_disabled() -> None:
+    provider, calls = counting_provider([429, 200], max_retries=0)
+    with pytest.raises(ProviderError):
+        await provider.chat(request())
+    assert calls["count"] == 1
+
+
+async def test_oversized_payload_is_not_retried() -> None:
+    # Re-sending a huge conversation costs as much as the failure: size is a real limit.
+    provider, calls = counting_provider([429, 200])
+    big = ChatRequest(
+        model="gpt-x",
+        messages=[Message(role="user", content="x" * (MAX_RETRY_PAYLOAD_BYTES + 1))],
+    )
+    with pytest.raises(ProviderError):
+        await provider.chat(big)
+    assert calls["count"] == 1
+
+
+async def test_retry_keeps_the_same_headers_and_body() -> None:
+    bodies: list = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        bodies.append((json.loads(req.content), req.headers.get("authorization")))
+        if len(bodies) == 1:
+            return httpx.Response(429)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    provider = make_provider(handler, retry_backoff=0.0)
+    await provider.chat(request())
+    assert len(bodies) == 2
+    assert bodies[0] == bodies[1]
+    assert bodies[0][1] == "Bearer sk-test"
+
+
+# ------------------------------------------------------------------ T-104: token estimate
+
+
+async def test_missing_usage_is_recorded_as_a_labelled_estimate() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": "12345678"}}]})
+
+    result = await make_provider(handler).chat(request())
+    assert result.usage == {"prompt_tokens_estimated": 1, "completion_tokens_estimated": 2}
+    assert "prompt_tokens" not in result.usage  # an estimate never claims to be a measurement
+
+
+async def test_reported_usage_always_wins_over_estimates() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "hello"}}],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 3},
+            },
+        )
+
+    result = await make_provider(handler).chat(request())
+    assert result.usage == {"prompt_tokens": 11, "completion_tokens": 3}
+
+
+def test_token_estimate_is_cheap_and_monotonic() -> None:
+    small = ChatRequest(model="m", messages=[Message(role="user", content="a" * 40)])
+    large = ChatRequest(model="m", messages=[Message(role="user", content="a" * 400)])
+    assert small.estimate_tokens()[0] == 10
+    assert large.estimate_tokens()[0] > small.estimate_tokens()[0]

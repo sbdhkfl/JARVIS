@@ -18,7 +18,7 @@ current verification.
 ```
 
 ```
-183 passed, 1 warning
+250 passed, 1 warning
 ```
 
 The one warning comes from third-party code (`fastapi.testclient` importing
@@ -36,8 +36,11 @@ a penetration test.
 | `test_urls.py` | 10 | base-URL hardening: credentials, query, fragment, missing host, invalid port, IPv6 host rendering |
 | `test_capabilities.py` | 8 | adapter-static defaults, user-override provenance, config validation errors |
 | `test_events.py` | 6 | fan-out, unsubscribe, overflow drop policy, non-blocking publish |
-| `test_openai_compat.py` | 18 | request mapping, auth header presence, sanitized HTTP errors with sentinel secret, retryability, timeouts, malformed bodies, descriptor/endpoint kind, URL rejection |
-| `test_routing.py` | 22 | qualified routing, unique bare model, **ambiguous bare model error**, single-provider fallback, default model, registry rules, required-capability pass/false/null/unknown, capability-narrowed ambiguity (ADR-014) incl. never-picking-an-incapable provider and no guess without a requirement |
+| `test_openai_compat.py` | 28 | request mapping, auth header presence, sanitized HTTP errors with sentinel secret, retryability, timeouts, malformed bodies, descriptor/endpoint kind, URL rejection, **429-only retry with backoff/cap/disable/oversize rules**, **labelled token estimates when usage is absent (measured fields never overwritten)** |
+| `test_routing.py` | 23 | qualified routing, unique bare model, **ambiguous bare model error**, single-provider fallback, default model, registry rules, required-capability pass/false/null/unknown, capability-narrowed ambiguity (ADR-014) incl. never-picking-an-incapable provider and no guess without a requirement, implemented-but-unverified evidence |
+| `test_persistence.py` | 19 | ordered migrations + failed-migration record/rollback, idempotency claim/release, restart survival through a real reopen, interrupted-run recovery, `Last-Event-ID`/`/api/v1/events` replay, concurrent writes, hostile text, cascade delete, retention (and named conversations spared), 1000-event bound, `session_id` still rejected, closed connections, prod-shape file, `:memory:` store |
+| `test_streaming.py` | 28 | stream flag default/off, ordered unique `run.delta` events, snapshot replay, SSE deltas + `Last-Event-ID` resume, capability gate, ADR-014 narrowing on a streamed request, partial text kept on failure, per-chunk timeout, cancel mid-stream, adapter SSE parsing (`[DONE]`, keepalives, malformed chunk, HTTP status mapping, transport error), restart persistence, idempotent replay, 409 on flag change |
+| `test_server_entrypoint.py` | 9 | `python -m jarvis` accepts loopback hosts only, refuses `0.0.0.0`/`::`/LAN/name **before** Uvicorn starts, defaults to `127.0.0.1`, forwards host/port to `uvicorn.run` |
 | `test_api.py` | 11 | legacy routes: health, providers, chat 200/400/502/503/422, WebSocket event delivery, `chat.failed` payload contains no message body, `502` detail composed from structured fields only (adapter free text with a sentinel secret never echoed) |
 | `test_api_v1.py` | 14 | `/api/v1/health` ok/degraded, descriptors without secrets, `/api/v1/models` capabilities + evidence, 404 envelope, correlation-id echo/replacement, validation envelope, legacy error shape preserved, payload limits |
 | `test_runs.py` | 22 | idempotency key required/malformed, run completes with mapped options, replay returns the same run and calls the provider once, same key + different body → 409, unknown run 404, SSE started/completed/cancelled, capability gate + override, provider/model consistency, `tool_policy` cannot be enabled, provider free text never echoed, cancel idempotency, auth required, unexpected provider exceptions, non-null `session_id` rejected pending ownership |
@@ -64,7 +67,7 @@ records *what must pass*.
 | Gate | Result |
 | --- | --- |
 | ruff | `All checks passed!` |
-| mypy | `Success: no issues found in 15 source files` |
+| mypy | `Success: no issues found in 17 source files` |
 | packaging | `pip install -e ".[dev]"` succeeds; `import jarvis` resolves to 0.1.0 |
 | CI workflow | Reviewed line by line on 2026-12-13; known Linux/macOS breakages fixed in this tree (see below). **Never executed on GitHub** — no remote configured, `gh` absent (T-115). `pip-audit` is now enforced (was `continue-on-error`). |
 
@@ -75,7 +78,7 @@ OpenAI-compatible stub, client token set, capability override for `streaming`.
 
 | Request | Observed |
 | --- | --- |
-| `GET /api/v1/health` | `{"status":"ok","version":"0.1.0","ready":true,"subsystems":{"providers":{"count":1,"status":"configured"},"events":{"subscribers":0,"dropped":0}}}` |
+| `GET /api/v1/health` | `{"status":"ok","version":"0.1.0","ready":true,"subsystems":{"providers":{"count":1,"status":"configured"},"events":{"subscribers":0,"dropped":0},"storage":{"status":"ok"}}}` |
 | `GET /api/v1/providers` | descriptor with `provider_type=openai_compatible`, `endpoint_kind=local`, `endpoint_host=127.0.0.1:8799`, no credential fields |
 | `GET /api/v1/models` | `streaming.supported=True` with `evidence.source=user_override`; `vision.supported=False` with `adapter_static` |
 | `GET /api/v1/models?provider_id=ghost` | `404` |
@@ -85,6 +88,26 @@ OpenAI-compatible stub, client token set, capability override for `streaming`.
 | `GET /api/v1/runs/{id}/events` | `run.started` and `run.completed` envelopes (`schema_version`, `event_id`, `correlation_id`) |
 | repeat `POST /api/v1/runs` with the same key/body | same `run_id`, `idempotent-replay: true`, no second provider call |
 | `GET /api/v1/runs/x1` without a token | `401` |
+
+### Restart proof for T-102 persistence (2026-12-13)
+
+`uvicorn jarvis.api:app` against a real SQLite file (`JARVIS_DB_FILE`), two separate processes:
+
+| Step | Observed |
+| --- | --- |
+| process 1: `POST /conversations` + `POST /conversations/{id}/messages` | conversation `a2e3…` with message `seq=1` |
+| process 1: `POST /api/v1/runs` (`Idempotency-Key: real-server-key-01`) | run `3de4…`, `state=queued` |
+| process 1 killed, process 2 started on the same file | `schema_version=1` after migration |
+| process 2: `GET /conversations/{id}` | `title="real server"`, 1 message, content `survive a restart please` |
+| process 2: `GET /api/v1/runs/{id}` | `state=failed`, `error.code=interrupted` (recovered at startup) |
+
+### Loopback bind enforcement (T-117 R-1, 2026-12-13)
+
+| Command | Observed |
+| --- | --- |
+| `python -m jarvis --host 0.0.0.0 --port 8773` | exit 1, `refusing to bind '0.0.0.0': JARVIS is local-only…`, Uvicorn never started |
+| `python -m jarvis --port 8781` (dev) | `GET http://127.0.0.1:8781/api/v1/health` → `status=degraded` (no provider configured), `subsystems.storage.status=ok` |
+| same process, `http://192.168.1.100:8781/api/v1/health` | unreachable (bound to loopback only) |
 
 ## Adversarial coverage added (QA)
 
@@ -118,11 +141,14 @@ No third-party model endpoint was called (no API keys here); the stub speaks the
 format but is not a vendor. Bearer auth, local peer/Host/Origin checks, bounded rate/concurrency
 limits, and local browser WebSocket tickets have targeted tests; the suite is not a sustained-load,
 proxy-deployment or penetration test. The API middleware does not enforce Uvicorn's socket bind,
-remote pairing is absent, and the service must not be exposed directly or through a proxy. `JARVIS_DEV=1`
-bypasses auth but does not force a loopback bind. Run state is in-memory: a restart loses it, and
-retention is unbounded (K-18); the SSE endpoint cannot resume from `Last-Event-ID` (K-19). Non-null
-`session_id` is rejected until session ownership exists (K-20). No frontend, memory, voice, vision,
-agent or automation tests exist yet. Linux/macOS runs and CI are not demonstrated (T-115 / ARCH-R06).
-`conftest.py` sets `JARVIS_DEV=1` before importing the app because the module builds its uvicorn
-instance at import time; auth-required behaviour is covered by explicit token tests. See
+**but `python -m jarvis` does** (R-1); starting `uvicorn` by hand skips that guard, and remote
+pairing is absent, so the service must not be exposed directly or through a proxy. `JARVIS_DEV=1`
+bypasses auth; the launcher still binds loopback only. Run state is durable since T-102 (a restart
+recovers unfinished runs as `interrupted`), and retention is bounded; the SSE endpoint resumes from
+`Last-Event-ID`. Non-null `session_id` is rejected until session ownership exists (K-20). Streaming
+is covered end to end against the fake provider and the adapter's SSE parser (`MockTransport`); no
+real vendor stream was observed, so that capability stays `reported`. No frontend, memory, voice,
+vision, agent or automation tests exist yet. Linux/macOS runs and CI are not demonstrated (T-115 /
+ARCH-R06). `conftest.py` sets `JARVIS_DEV=1` before importing the app because the module builds its
+uvicorn instance at import time; auth-required behaviour is covered by explicit token tests. See
 `KNOWN_ISSUES.md`.

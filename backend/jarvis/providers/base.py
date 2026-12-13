@@ -39,6 +39,17 @@ class ChatRequest:
     temperature: float | None = None
     max_tokens: int | None = None
 
+    def estimate_tokens(self) -> tuple[int, int]:
+        """(estimated prompt tokens, estimated output tokens); 0 means 'not provided'.
+
+        A cheap 4-characters-per-token heuristic, so an adapter can record an honest
+        `prompt_tokens_estimated` when a gateway reports no usage (T-104). Never exact.
+        """
+        characters = sum(len(message.content) for message in self.messages)
+        prompt = -(-characters // 4)
+        output = self.max_tokens or 0
+        return prompt, output
+
 
 @dataclass(frozen=True)
 class ChatResponse:

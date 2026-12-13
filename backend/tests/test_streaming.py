@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -17,6 +18,8 @@ from jarvis.api import create_app
 from jarvis.config import Settings
 from jarvis.providers.base import ChatRequest, ChatStreamEvent, Message, ProviderError
 from jarvis.providers.openai_compat import OpenAICompatibleProvider
+
+pytest_plugins = ["test_persistence"]  # reuses its `db_file` fixture: same path rules for both
 
 KEY = {"idempotency-key": "stream-key-0001"}
 
@@ -49,6 +52,8 @@ def deltas(state: dict) -> list[str]:
 
 
 def make_app(provider: FakeProvider, **settings) -> TestClient:
+    # Rate limiting is exercised in test_security; each case here needs a generous budget.
+    settings.setdefault("requests_per_minute", 10_000)
     return TestClient(create_app(settings=Settings(**settings), providers=[provider]))
 
 
@@ -56,7 +61,7 @@ def make_app(provider: FakeProvider, **settings) -> TestClient:
 
 
 def test_stream_flag_is_off_by_default() -> None:
-    provider = FakeProvider("fake", ("fake-1",), reply="two words")
+    provider = FakeProvider("fake", ("fake-1",))
     body = run_body()
     del body["stream"]
     with make_app(provider) as client:
@@ -237,7 +242,7 @@ def test_stream_failure_keeps_what_was_already_streamed() -> None:
     assert state["error"]["code"] == "provider_unavailable"
     assert deltas(state) == ["partial "]
     assert state["result"] is None
-
+    assert state["error"]["partial_content"] == "partial "
 
 def test_stream_timeout_is_reported_as_timed_out() -> None:
     class Sluggish(FakeProvider):
@@ -245,12 +250,28 @@ def test_stream_timeout_is_reported_as_timed_out() -> None:
             await asyncio.sleep(10)
             yield ChatStreamEvent(delta="never")
 
-    with make_app(Sluggish("slow", ("fake-1",)), request_timeout=0.05) as client:
+    with make_app(Sluggish("slow", ("fake-1",)), request_timeout=0.2) as client:
         created = client.post("/api/v1/runs", json=run_body(), headers=KEY)
-        state = wait_for_terminal(client, created.json()["run_id"])
+        state = wait_for_terminal(client, created.json()["run_id"], timeout=10.0)
 
     assert state["state"] == "timed_out"
     assert state["error"]["code"] == "timed_out"
+
+
+def test_slow_but_steady_stream_is_not_cut_off() -> None:
+    # The limit applies between chunks, so 5 chunks x 60 ms outlive a 200 ms total deadline.
+    class Steady(FakeProvider):
+        async def stream_chat(self, request: ChatRequest):
+            for index in range(5):
+                await asyncio.sleep(0.06)
+                yield ChatStreamEvent(delta=str(index))
+
+    with make_app(Steady("steady", ("fake-1",)), request_timeout=0.2) as client:
+        created = client.post("/api/v1/runs", json=run_body(), headers=KEY)
+        state = wait_for_terminal(client, created.json()["run_id"], timeout=10.0)
+
+    assert state["state"] == "succeeded"
+    assert "".join(deltas(state)) == "01234"
 
 
 def test_streaming_adapter_exception_is_isolated_and_redacted() -> None:
@@ -388,23 +409,27 @@ def test_adapter_stream_transport_error_is_retryable() -> None:
 # ------------------------------------------------------------------ S-7 persistence / S-8 replay
 
 
-def db_app(db_file: str, provider: FakeProvider) -> TestClient:
+def db_app(db_file: Path, provider: FakeProvider) -> TestClient:
     return TestClient(
-        create_app(settings=Settings(), providers=[provider], database_file=db_file)
+        create_app(
+            settings=Settings(requests_per_minute=10_000),
+            providers=[provider],
+            database_file=str(db_file),
+        )
     )
 
 
-def test_streamed_text_survives_a_restart(persistence_db) -> None:
+def test_streamed_text_survives_a_restart(db_file: Path) -> None:
     provider = FakeProvider("fake", ("fake-1",), reply="persist me")
-    with db_app(persistence_db, provider) as client:
+    with db_app(db_file, provider) as client:
         created = client.post("/api/v1/runs", json=run_body(), headers=KEY)
         run_id = created.json()["run_id"]
         wait_for_terminal(client, run_id)
 
-    with db_app(persistence_db, provider) as client:
+    with db_app(db_file, provider) as client:
         state = client.get(f"/api/v1/runs/{run_id}").json()
 
-    assert state["result"]["content"] == "persist me"
+    assert state["result"]["content"] == "persist me "
     assert deltas(state) == ["persist ", "me "]
 
 

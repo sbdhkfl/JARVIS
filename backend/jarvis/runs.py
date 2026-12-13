@@ -28,6 +28,10 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _now_monotonic() -> float:
+    return asyncio.get_running_loop().time()
+
+
 class RunError(ValueError):
     """A run could not be created. Message is safe to surface."""
 
@@ -89,6 +93,8 @@ class RunStore:
     def __init__(self, store: SqliteStore) -> None:
         self._db = store
         self._runs: dict[str, Run] = {}
+        # Text streamed before a failure, kept for the run's error payload (S-5).
+        self.partials: dict[str, str] = {}
 
     def get(self, run_id: str) -> Run:
         run = self._runs.get(run_id)
@@ -230,14 +236,18 @@ class RunStore:
             self._finish(run, "cancelled", error={"code": "cancelled", "message": "run cancelled", "retryable": False})
             raise
         except TimeoutError:
-            self._finish(run, "timed_out", error={"code": "timed_out", "message": "provider call timed out", "retryable": True})
+            self._finish(
+                run,
+                "timed_out",
+                error=self._failure(run, "timed_out", "provider call timed out", True, stream),
+            )
             return
         except ProviderError as exc:
             code = exc.code if exc.code in {"provider_unavailable", "timed_out", "rate_limited"} else "provider_unavailable"
             self._finish(
                 run,
                 "timed_out" if code == "timed_out" else "failed",
-                error={"code": code, "message": "provider request failed", "retryable": exc.retryable},
+                error=self._failure(run, code, "provider request failed", exc.retryable, stream),
             )
             return
         except Exception as exc:  # noqa: BLE001 - isolate arbitrary provider adapter failures
@@ -249,7 +259,7 @@ class RunStore:
             self._finish(
                 run,
                 "failed",
-                error={"code": "provider_unavailable", "message": "provider request failed", "retryable": False},
+                error=self._failure(run, "provider_unavailable", "provider request failed", False, stream),
             )
             return
 
@@ -261,6 +271,16 @@ class RunStore:
         }
         self._finish(run, "succeeded", result=result)
 
+    def _failure(
+        self, run: Run, code: str, message: str, retryable: bool, stream: bool
+    ) -> dict[str, Any]:
+        """Error payload; a failed stream also returns the part the user already saw (S-5)."""
+        error: dict[str, Any] = {"code": code, "message": message, "retryable": retryable}
+        partial = self.partials.pop(run.run_id, "") if stream else ""
+        if partial:
+            error["partial_content"] = partial
+        return error
+
     async def _stream(
         self, run: Run, provider: Provider, request: ChatRequest, timeout: float
     ) -> tuple[str, dict[str, int]]:
@@ -268,19 +288,24 @@ class RunStore:
         parts: list[str] = []
         usage: dict[str, int] = {}
         model = request.model
-
-        async def consume() -> None:
-            nonlocal usage, model
-            async for event in provider.stream_chat(request):
-                if event.delta:
-                    parts.append(event.delta)
-                    run.emit("run.delta", {"delta": event.delta})
-                if event.usage:
-                    usage = event.usage
-                if event.model:
-                    model = event.model
-
-        await asyncio.wait_for(consume(), timeout=timeout + 5)
+        try:
+            # Streams are long, so the backstop applies between chunks: a vendor that trickles
+            # tokens must not be cut off by a total-duration deadline (the adapter owns its own).
+            async with asyncio.timeout(timeout) as deadline:
+                async for event in provider.stream_chat(request):
+                    deadline.reschedule(_now_monotonic() + timeout)
+                    if event.delta:
+                        parts.append(event.delta)
+                        self.partials[run.run_id] = "".join(parts)  # kept if the stream dies
+                        run.emit("run.delta", {"delta": event.delta})
+                    if event.usage:
+                        usage = event.usage
+                    if event.model:
+                        model = event.model
+        finally:
+            # A finished stream has no partial text left to report.
+            if usage or model != request.model:
+                self.partials.pop(run.run_id, None)
         return "".join(parts), usage
 
     def _finish(

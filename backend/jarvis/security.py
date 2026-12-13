@@ -59,6 +59,8 @@ def is_loopback_peer(peer: str | None) -> bool:
         return True
     if not peer:
         return False
+    if peer.lower().rstrip(".") == "localhost":
+        return True  # a name for the loopback interface, as Uvicorn binds it
     try:
         return ipaddress.ip_address(peer.strip("[]")).is_loopback
     except ValueError:

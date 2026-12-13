@@ -212,3 +212,48 @@ K-18/K-19/K-20) first, streaming second, native adapters third — and native ad
 not vendor SDKs, with no new runtime dependencies for any of the three.
 **Tradeoff.** Streaming (the most visible demo) waits; native fidelity (K-07) waits longer. Full
 rationale, the T-104 constraints and the open items: [`docs/decisions/ADR-013-phase1-work-order.md`](docs/decisions/ADR-013-phase1-work-order.md).
+
+## ADR-017 — T-101/T-104 implementation choices: streaming semantics, retry, token estimates
+
+**Context.** Implementing streaming (T-101) and the adapter fidelity work (T-104) forced six
+choices a reviewer should not have to reverse-engineer from the diff.
+
+**Decisions.**
+
+1. **Streaming is a request flag, not a separate endpoint.** `POST /api/v1/runs` accepts
+   `stream: bool = false`. When true, the run's deltas are emitted as `run.delta` events on the
+   existing `GET /runs/{id}/events` stream and on the WebSocket fan-out: one transport, one way to
+   read a run. `stream: true` adds `streaming` to the required capabilities, so routing and the
+   capability gate are reused unchanged (and an ambiguous bare model narrows by capability,
+   ADR-014). The flag is part of the request fingerprint, so replaying an `Idempotency-Key` with a
+   different flag is a `409`, not a silent behaviour change.
+2. **A streamed answer is also a stored answer.** The snapshot `GET /runs/{id}` returns `events`
+   (the replay) as well as `result`. Without it a streamed answer would be unreadable once the
+   stream ended; with it the SSE stream is a live view of data that is already durable (T-102).
+3. **The timeout applies between chunks, and partials are kept.** A vendor that trickles tokens
+   must not be killed by a total-duration deadline, so the run's backstop reschedules on every
+   chunk (the adapter still owns its per-request timeout). When a stream fails mid-answer, the text
+   already streamed stays in `run.delta` events and is also returned as `error.partial_content`,
+   so the user keeps what they saw. Failures still carry stable codes only (T-113).
+4. **Capability evidence: implemented is not verified.**
+   `capabilities_for(..., implemented={...}, unverified={...})` reports our own streaming code path
+   as `supported: true` with `adapter_static`/`reported`, never `verified`, because no real vendor
+   stream has been observed yet (ADR-008). The other capabilities are `reported` too. An explicit
+   user override wins over both.
+5. **Retry is narrow.** The adapter retries **only** HTTP 429 (transient upstream pressure), at
+   most once (`max_retries=1`, backoff 0.25 s doubling, capped at 2 s) and only when the request
+   body is at most 64 KiB, because re-sending a large conversation costs as much as the failure.
+   5xx is **not** retried: the request may already have reached the model, and the run API's
+   Idempotency-Key is the product-level retry, not ours. Surfaced errors keep only the provider
+   name and HTTP status (T-113).
+6. **Missing usage is estimated, and labelled.** When a gateway reports no token usage the adapter
+   records `prompt_tokens_estimated` / `completion_tokens_estimated` (4 characters per token);
+   measured fields are never mixed with estimates, and estimates are omitted when the gateway
+   reports the real numbers.
+
+**Tradeoff.** `stream` adds one field to the request contract and one event type to the stream;
+`partial_content` makes a failed run's payload larger but keeps the user's text. The estimate keys
+are a documented heuristic instead of a tokenizer dependency (ADR-013: no new runtime dependency).
+Retry improves resilience against 429 only; a flaky 5xx gateway still fails the run, and the client
+retries with the same Idempotency-Key.
+

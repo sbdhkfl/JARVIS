@@ -1,6 +1,6 @@
 # Logical Data Model and Persistence Requirements
 
-**Status:** Target logical schema only. Persistence engine and migration technology remain undecided; do not infer SQLite or another database choice from this specification. The current backend does not implement these entities as durable records; run state is in-memory, and non-null `session_id` is rejected until owner identity and authorization exist.
+**Status:** Target logical schema. This document specifies *requirements*, not the shipped schema. The backend now implements a first durable slice of these entities (runs, run events, conversations, messages) in local SQLite — see `DECISIONS.md` ADR-017 and `backend/jarvis/storage.py` for the actual schema, ordered migrations and retention. `facts`, attachments and credentials-as-records are still unimplemented, nothing is encrypted at rest yet, and non-null `session_id` is rejected until owner identity and authorization exist.
 
 ## Storage principles
 

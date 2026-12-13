@@ -42,6 +42,24 @@ scope** (memory milestone). **No new runtime dependency**: stdlib `sqlite3`. **N
 **QA contract; what this task must *not* do:** no session ownership model beyond P-9, no `facts`, no
 ORM, no migration framework dependency, no change to the v1 run envelope shapes.
 
+**Status 2026-12-13: implemented.** Row → actual test (the contracts above were written before the
+tests; these names are the ones that exist, evidence command for all of them:
+`.\.venv\Scripts\python.exe -m pytest backend/tests/test_persistence.py -p no:cacheprovider`):
+
+| Row | Implemented as | Note |
+| --- | --- | --- |
+| P-1 | `test_app_uses_the_same_store_in_tests_and_production`, `test_in_memory_store_is_still_queryable` | `create_app(database_file=...)` drives the same `SqliteStore` |
+| P-2 | `test_migrations_create_schema`, `test_migrations_idempotent` | |
+| P-3 | `test_failed_migration_rolls_back` | a broken migration 2 leaves migration 1 only, and is recorded so the next start reports it |
+| P-4 | `test_runs_survive_restart`, `test_interrupted_run_is_recovered_as_failed` | two sequential engines on one file; plus a two-process Uvicorn proof in `TEST_REPORT.md` |
+| P-5 | `test_concurrent_writes_are_ordered` | `MAX(seq)+1` inside the write transaction |
+| P-6 | `test_hostile_text_round_trips` | SQLi, emoji, CJK, RTL, 100k chars, byte-identical |
+| P-7 | `test_delete_cascades` | `PRAGMA foreign_keys = ON` + `ON DELETE CASCADE` |
+| P-8 | `test_retention_evicts_old_rows`, `test_retention_never_deletes_named_conversations`, `test_event_replay_after_restart`, `test_events_are_bounded_per_run` | replay bounded by `MAX_STORED_EVENTS = 1000`; named/non-empty conversations are never auto-deleted (stricter than "replay restarts the stream") |
+| P-9 | `test_session_id_still_requires_ownership` | still `422` until ownership exists (K-20) |
+| P-10 | `test_store_connections_are_closed` | the file can be deleted right after the store closes |
+| P-11 | review: `grep -r "in-memory store" backend/tests` finds no shim; the fixture passes a real file | |
+
 **Risk if it slips:** every later feature (memory, agents, audit) would build on state that dies
 with the process.
 
@@ -64,6 +82,21 @@ the existing SSE/WS paths, streaming capability flipped to `true` **with adapter
 | S-8 | Capability flips to `true` only with `probe`-or-verified evidence (ADR-008), not by user override | `test_streaming_capability_requires_evidence` | S |
 | S-9 | Cancellation is idempotent and cancel-during-stream does not produce a second terminal event | `test_cancel_during_stream_is_idempotent` | S |
 
+**Status 2026-12-13: implemented.** Evidence command for all rows:
+`.\.venv\Scripts\python.exe -m pytest backend/tests/test_streaming.py -p no:cacheprovider`.
+
+| Row | Implemented as | Deviation, stated openly |
+| --- | --- | --- |
+| S-1 | `test_streaming_run_emits_deltas_then_completes`, `test_delta_events_are_unique_and_ordered`, `test_sse_and_result_agree_on_the_text` | |
+| S-2 | `test_adapter_reports_usage_from_the_final_chunk`, `test_streaming_run_emits_deltas_then_completes` (`result.usage`) | |
+| S-3 | `test_stream_failure_keeps_what_was_already_streamed`, `test_adapter_stream_http_error_is_safe_and_typed`, `test_streaming_adapter_exception_is_isolated_and_redacted` | status-only message; the partial text is returned as `error.partial_content` (ADR-017) |
+| S-4 | `test_stream_timeout_is_reported_as_timed_out`, `test_slow_but_steady_stream_is_not_cut_off` | the deadline is rescheduled per chunk (ADR-017) |
+| S-5 | `test_cancel_stops_a_stream_mid_flight` | **deviation:** an SSE client disconnect does not cancel the run — the run continues and stays readable, because a streamed answer is stored state (ADR-017). Explicit `POST /runs/{id}/cancel` cancels. A per-connection cancellation would discard a run the user may re-read. |
+| S-6 | `test_adapter_parses_openai_sse_chunks` (role-only and blank chunks are skipped) | |
+| S-7 | `test_streaming_requires_the_streaming_capability`, `test_stream_flag_narrows_an_ambiguous_model` | unknown capability names are rejected by the existing `capability_unknown` path (`test_runs.py`) |
+| S-8 | `test_capabilities_default_to_adapter_limits`, `test_v1_models_lists_capabilities_with_evidence`, `test_streaming_is_advertised_as_implemented_not_verified` | implemented code path → `supported: true` with `adapter_static`/`reported`, **never** `verified` (ADR-017); a user override cannot make it `verified` |
+| S-9 | `test_cancel_stops_a_stream_mid_flight` + existing idempotent-cancel coverage in `test_runs.py` | one terminal event by construction (`_finish` returns early in a terminal state) |
+
 **QA contract; what this task must *not* do:** no new transport (WS stays as it is), no provider
 SDK, no change to the legacy `/chat` response.
 
@@ -72,21 +105,27 @@ SDK, no change to the legacy `/chat` response.
 
 ---
 
-## T-104 — Native Anthropic + Gemini adapters (owner: Lead Engineer; effort ≤ 2 days; **third**)
+## T-104 — Provider adapter fidelity (owner: Lead Engineer; effort ≤ 2 days; **third**)
 
 **Starting condition (decided, ADR-013):** a native-only feature is *proven* missing through the
 compatible endpoints, or T-110 begins. Until then this task does not start.
 
-| # | Contract | Test | Effort |
-| --- | --- | --- | --- |
-| A-1 | Both adapters satisfy the `Provider` protocol; `httpx` only, `MockTransport` tests, no vendor SDK, no new dependency | `test_anthropic_provider_contract`, `test_gemini_provider_contract` | M |
-| A-2 | Request/response mapping for text, system prompt and usage is normalized to `ChatResponse` | `test_anthropic_chat_mapping`, `test_gemini_chat_mapping` | M |
-| A-3 | Tool-use mapping is documented **and** executed against T-110's normalized tool-call shape; if T-110 has not started, mark it `reported`, not `verified` (K-15) | `test_*_tool_use_mapping` | M |
-| A-4 | 401 → non-retryable `unauthorized`; 429 → retryable, with `upstream_status`; bodies never echoed (ADR-010) | `test_*_auth_and_rate_limit_errors` | S |
-| A-5 | Malformed/non-JSON body → sanitized `ProviderError`, never a stack trace or raw body | `test_*_malformed_response` | S |
-| A-6 | Capability records stay evidence-based: "native adapter exists" is not evidence of vision/tools (ADR-008) | `test_*_capabilities_are_evidence_based` | S |
-| A-7 | Streaming (once T-101 exists) is normalized by both adapters or the capability stays `false` | `test_*_streaming_normalized` | M |
-| A-8 | Descriptors contain no credentials or userinfo; base URLs validated as in T-114 | `test_*_descriptor_sanitized` | S |
+**Resolution 2026-12-13 (ARCH as Lead Engineer):** the starting condition was **not** met (no
+native-only feature is proven missing; both vendors are reachable through the compatible adapter),
+so no Anthropic/Gemini adapters were written. The fidelity work that *was* provably missing in the
+existing adapter was done instead — streaming, transient errors, usage reporting — and the rows
+below are restated against it. Documented in `DECISIONS.md` (ADR-017) and `TASKS.md` T-104.
+
+| Row | Contract restated for the shipped adapter | Implemented as |
+| --- | --- | --- |
+| A-1 | The adapter satisfies the `Provider` protocol (incl. `stream_chat`); `httpx` only, `MockTransport` tests, no vendor SDK, no new dependency | `test_adapter_parses_openai_sse_chunks` suite (`test_streaming.py`), `test_openai_compat.py` — `pyproject.toml` dependencies unchanged |
+| A-2 | Request/response mapping for text, system prompt and usage is normalized to `ChatResponse` | `test_successful_chat_maps_request_and_response`, `test_adapter_reports_usage_from_the_final_chunk` |
+| A-3 | Tool-use mapping documented and executed against T-110's shape; otherwise `reported`, not `verified` (K-15) | **not implemented** — tool calling is still `false` and T-110 has not started (K-09); no claim is made |
+| A-4 | 429 → retryable with `upstream_status`; bodies never echoed (ADR-010) | `test_adapter_stream_http_error_is_safe_and_typed`, `test_retry_gives_up_after_the_configured_attempts`, `test_transient_429_is_retried_once`, `test_server_error_is_not_retried`, `test_client_error_is_not_retried_and_not_retryable` |
+| A-5 | Malformed/non-JSON body → sanitized `ProviderError`, never a stack trace or raw body | `test_adapter_rejects_a_malformed_chunk`, existing `test_malformed_response_*` |
+| A-6 | Capability records stay evidence-based | `test_capabilities_default_to_adapter_limits`, `test_capability_override_is_marked_user_override` |
+| A-7 | Streaming normalized by the adapter or the capability stays `false` | `test_adapter_parses_openai_sse_chunks`, `test_adapter_stream_requests_stream_mode_and_usage`, `test_adapter_stream_transport_error_is_retryable` |
+| A-8 | Descriptors contain no credentials or userinfo; base URLs validated as in T-114 | `test_adapter_rejects_credentials_in_base_url`, `test_adapter_rejects_query_in_base_url` |
 
 **QA contract; what this task must *not* do:** no vendor SDK dependency, no second error model, no
 provider-specific fields on public API models.
@@ -114,10 +153,19 @@ product decision below is made, because each one assumes an answer.
 
 | # | Contract | Depends on | Effort |
 | --- | --- | --- | --- |
-| R-1 | The app refuses to start when the bind address is not loopback (currently only middleware-level rejection) | — | S |
-| R-2 | A reviewed pairing flow exists before *any* non-loopback use: explicit user action, short-lived code, no auto-trust, revocation | product: is remote access a feature? | L |
+| R-1 | The app refuses to start when the bind address is not loopback (currently only middleware-level rejection) | — | S || R-2 | A reviewed pairing flow exists before *any* non-loopback use: explicit user action, short-lived code, no auto-trust, revocation | product: is remote access a feature? | L |
 | R-3 | Behind a reverse proxy, `X-Forwarded-For`/Host handling is either supported-and-tested or explicitly refused | deployment: is a proxy supported? | M |
 | R-4 | Rate-limit and concurrency limits are per-peer and per-token; WS tickets count (mostly implemented, needs the proxy case of R-3) | R-3 | S |
+
+**Status 2026-12-13: R-1 implemented and verified live; R-2…R-4 stay frozen (ADR-016).**
+
+R-1 shipped as `backend/jarvis/__main__.py` (`python -m jarvis`): it validates `--host` with the same
+loopback predicate the middleware uses and exits **before** Uvicorn binds, default `127.0.0.1`.
+Evidence: `.\.venv\Scripts\python.exe -m pytest backend/tests/test_server_entrypoint.py`, plus the
+live proofs in `TEST_REPORT.md` (`--host 0.0.0.0` refused; loopback health 200; LAN address
+unreachable). R-2 (pairing), R-3 (proxy) and R-4 (token-scoped limits) are product decisions, not
+implementation gaps: they stay listed in `KNOWN_ISSUES.md` (K-24, K-01 closed) and are not
+scheduled.
 
 ---
 

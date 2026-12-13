@@ -6,7 +6,7 @@
 
 ## Executive summary
 
-JARVIS has grown beyond the bootstrap snapshot into a modular Python backend with a provider protocol, an OpenAI-compatible adapter, explicit model/capability routing, a versioned API, and an in-memory run lifecycle. The architecture is still appropriately a modular monolith for the current scope; the available evidence does not justify splitting services.
+JARVIS has grown beyond the bootstrap snapshot into a modular Python backend with a provider protocol, an OpenAI-compatible adapter (chat and streaming), explicit model/capability routing, a versioned API, and a durable run lifecycle on local SQLite. The architecture is still appropriately a modular monolith for the current scope; the available evidence does not justify splitting services.
 
 The latest stable Windows run is **162 passed, one third-party deprecation warning**; Ruff is clean and mypy reports no issues in 14 source files. This does not establish CI, Linux/macOS behavior, a security audit, or full property-based coverage. Hypothesis is not installed or declared in the development dependency set, so the two conditional property tests in `test_phase1_adversarial.py` are not collected. A prior run during edits to that shared test file was transiently red; the later stable full-suite run is green.
 
@@ -18,7 +18,7 @@ Normal environment startup requires `JARVIS_CLIENT_TOKEN` unless `JARVIS_DEV=1`.
 - `ProviderRegistry` and `ModelRouter` resolve configured providers. Ambiguous bare model names fail closed; callers must use `provider/model` when needed (T-112).
 - Capability-gated selection rejects unknown, false, or unverifiable required capabilities before a provider call (T-105). Capability metadata is descriptive and does not add unsupported adapter features.
 - `/api/v1` provides health, provider/model metadata, a run start/poll/SSE/cancel lifecycle, stable error envelopes, request limits, and bearer auth. Legacy routes remain for compatibility.
-- The run store and its events/idempotency records are process-local. There is no persistence, eviction/capacity bound, durable event history, or `Last-Event-ID` replay (K-18/K-19).
+- The run store and its events/idempotency records are durable (SQLite, T-102) with a bounded event history and `Last-Event-ID` replay; retention is bounded per table. Encrypted-at-rest storage is still absent (see `SECURITY_REVIEW.md`).
 - A shared bearer token does not establish per-client or per-session ownership. Since session ownership is absent, non-null `session_id` is explicitly rejected with 422 (K-20).
 
 ## Verification evidence and limits
@@ -69,7 +69,7 @@ The API previously accepted `session_id` but ignored it, despite the target API 
 
 ### ARCH-R08 — Run retention and event replay are not production-grade — accepted first-slice limitation
 
-Run/result/event and idempotency-key state is process-local and unbounded (K-18). Restarts lose state; duplicate-key records remain indefinitely. SSE cannot resume after disconnect using `Last-Event-ID` (K-19). The first slice explicitly accepts this tradeoff; persistence, retention and replay need a bounded/persisted design before relying on runs as durable history or audit data.
+Run/result/event and idempotency-key state is durable and bounded (T-102 closed K-18); duplicate-key records are released or evicted by retention rather than kept indefinitely, restarts recover interrupted runs as `failed`/`interrupted`, and SSE resumes with `Last-Event-ID` (K-19 closed). The remaining tradeoff is storage-level: the database file is unencrypted local state, and retention defaults (30 d runs, 180 d messages, 90 d empty unnamed conversations) are policy, not deletion guarantees against a hostile local user.
 
 ## Harness findings: evidence and tradeoffs
 
@@ -80,10 +80,12 @@ Run/result/event and idempotency-key state is process-local and unbounded (K-18)
 
 ## Recommended order
 
-1. Complete T-117: enforce a loopback-only dev bind or remove that bypass, add Host/Origin checks and rate/concurrency limits, and define browser WebSocket/pairing auth before exposure.
-2. Bound run/event/idempotency retention and decide persistence/replay under T-102; never treat current in-memory runs as audit history.
+1. Complete T-117: R-1 (a non-loopback bind refused before Uvicorn starts) shipped 2026-12-13 for the
+   supported entry point `python -m jarvis`; a pairing flow and proxy policy remain product decisions.
+2. ~~Bound run/event/idempotency retention and decide persistence/replay under T-102.~~ Done: SQLite
+   persistence, bounded event history, retention sweep and `Last-Event-ID` replay (T-102).
 3. Add an authenticated owner model and per-run/session authorization before accepting non-null `session_id` or supporting multiple clients.
-4. Make property-based coverage intentional: either declare/install Hypothesis in the dev/CI dependency set or keep those tests explicitly out of acceptance claims.
+4. ~~Make property-based coverage intentional: either declare/install Hypothesis in the dev/CI dependency set or keep those tests explicitly out of acceptance claims.~~ Hypothesis is in the dev extra; whether the branch executes is only provable on the CI legs (T-115, K-21).
 5. Obtain a successful GitHub Actions matrix run (T-115); keep `pip-audit` status visible and non-blocking status labeled accurately.
 
 This review reflects the current worktree and its local tests. It does not claim implementation is complete, GitHub CI passed, cross-platform behavior is verified, or the service is safe to expose remotely. Changes from this review are limited to the unsupported-session fail-closed guard, lint annotation for the intentional provider exception boundary, and evidence/documentation reconciliation.

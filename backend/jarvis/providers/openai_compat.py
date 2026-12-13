@@ -6,6 +6,7 @@ llama.cpp server, OpenRouter and most local runtimes: one HTTP shape, many vendo
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 from collections.abc import AsyncIterator, Mapping
@@ -25,8 +26,13 @@ from .base import (
     ProviderError,
 )
 
-ADAPTER_VERSION = "1.0.0"
+ADAPTER_VERSION = "1.1.0"
 _ADAPTER_TYPE = "openai_compatible"
+# Above this size a retry would re-send the user's whole conversation: size is a real limit.
+MAX_RETRY_PAYLOAD_BYTES = 64 * 1024
+# 429 is transient upstream pressure; the caller's Idempotency-Key makes a retry safe.
+_RETRY_STATUSES = frozenset({429})
+_MAX_BACKOFF_SECONDS = 2.0
 
 
 class OpenAICompatibleProvider:
@@ -40,6 +46,8 @@ class OpenAICompatibleProvider:
         transport: httpx.AsyncBaseTransport | None = None,
         capability_overrides: Mapping[str, Mapping[str, bool | None]] | None = None,
         display_name: str | None = None,
+        max_retries: int = 1,
+        retry_backoff: float = 0.25,
     ) -> None:
         self.name = name
         self._base_url = validate_base_url(base_url)
@@ -50,6 +58,8 @@ class OpenAICompatibleProvider:
         self._capability_overrides = capability_overrides or {}
         self._display_name = display_name
         self._endpoint_kind: EndpointKind = _endpoint_kind(self._base_url)
+        self._max_retries = max(0, max_retries)
+        self._retry_backoff = max(0.0, retry_backoff)
 
     def models(self) -> list[str]:
         return list(self._models)
@@ -82,45 +92,7 @@ class OpenAICompatibleProvider:
         return headers
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
-        payload: dict[str, Any] = {
-            "model": request.model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
-        }
-        if request.temperature is not None:
-            payload["temperature"] = request.temperature
-        if request.max_tokens is not None:
-            payload["max_tokens"] = request.max_tokens
-
-        try:
-            async with httpx.AsyncClient(
-                timeout=self._timeout, transport=self._transport
-            ) as client:
-                response = await client.post(
-                    f"{self._base_url}/chat/completions",
-                    json=payload,
-                    headers=self._headers(),
-                )
-        except httpx.TimeoutException as exc:
-            raise ProviderError(
-                f"{self.name}: request timed out", code="timed_out", retryable=True
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise ProviderError(
-                f"{self.name}: transport error ({type(exc).__name__})",
-                code="provider_unavailable",
-                retryable=True,
-            ) from exc
-
-        # Upstream bodies and headers are untrusted and may echo prompts, account ids or
-        # secrets: only the status is surfaced. Raw text stays out of API, events and logs.
-        if response.status_code >= 400:
-            raise ProviderError(
-                f"{self.name}: upstream returned HTTP {response.status_code}",
-                code="provider_unavailable",
-                retryable=response.status_code in {408, 429} or response.status_code >= 500,
-                upstream_status=response.status_code,
-            )
-
+        response = await self._post_with_retry(self._chat_payload(request))
         try:
             data = response.json()
             content = data["choices"][0]["message"]["content"]
@@ -136,25 +108,72 @@ class OpenAICompatibleProvider:
             provider=self.name,
             model=str(data.get("model") or request.model),
             content=content,
-            usage=_usage(data),
+            usage=_gateway_usage(_usage(data), request, content),
         )
 
-    async def stream_chat(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
-        """Yield one delta per upstream chunk, then a final event with aggregated usage."""
+    def _chat_payload(self, request: ChatRequest) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": request.model,
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
-            "stream": True,
         }
         if request.temperature is not None:
             payload["temperature"] = request.temperature
         if request.max_tokens is not None:
             payload["max_tokens"] = request.max_tokens
+        return payload
+
+    async def _post_with_retry(self, payload: dict[str, Any]) -> httpx.Response:
+        """POST, retrying only what is known to be transient (429) and small enough to re-send."""
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            attempt = 0
+            while True:
+                try:
+                    response = await client.post(
+                        f"{self._base_url}/chat/completions",
+                        json=payload,
+                        headers=self._headers(),
+                    )
+                except httpx.TimeoutException as exc:
+                    raise ProviderError(
+                        f"{self.name}: request timed out", code="timed_out", retryable=True
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    raise ProviderError(
+                        f"{self.name}: transport error ({type(exc).__name__})",
+                        code="provider_unavailable",
+                        retryable=True,
+                    ) from exc
+
+                if response.status_code < 400:
+                    return response
+
+                # Upstream bodies and headers are untrusted and may echo prompts, account ids
+                # or secrets: only the status is surfaced.
+                status = response.status_code
+                can_retry = (
+                    attempt < self._max_retries
+                    and status in _RETRY_STATUSES
+                    and len(response.request.content) <= MAX_RETRY_PAYLOAD_BYTES
+                )
+                if not can_retry:
+                    raise ProviderError(
+                        f"{self.name}: upstream returned HTTP {status}",
+                        code="provider_unavailable",
+                        retryable=status in {408, 429} or status >= 500,
+                        upstream_status=status,
+                    )
+                attempt += 1
+                await asyncio.sleep(min(self._retry_backoff * (2**attempt), _MAX_BACKOFF_SECONDS))
+
+    async def stream_chat(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
+        """Yield one delta per upstream chunk, then a final event with aggregated usage."""
+        payload = {**self._chat_payload(request), "stream": True}
         # Usage in the final chunk is opt-in on the OpenAI wire format.
         payload["stream_options"] = {"include_usage": True}
 
         model = request.model
         usage: dict[str, int] = {}
+        text_parts: list[str] = []
         try:
             async with (
                 httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client,
@@ -191,6 +210,7 @@ class OpenAICompatibleProvider:
                     delta = (choices[0] or {}).get("delta") if choices else None
                     text = (delta or {}).get("content")
                     if isinstance(text, str) and text:
+                        text_parts.append(text)
                         yield ChatStreamEvent(delta=text)
         except ProviderError:
             raise
@@ -205,12 +225,31 @@ class OpenAICompatibleProvider:
                 retryable=True,
             ) from exc
         # The end marker carries the aggregated usage (empty dict when the gateway omits it).
-        yield ChatStreamEvent(delta="", usage=usage, model=model)
+        yield ChatStreamEvent(
+            delta="",
+            usage=_gateway_usage(usage, request, "".join(text_parts)),
+            model=model,
+        )
 
 
 def _usage(data: Mapping[str, Any]) -> dict[str, int]:
     usage = data.get("usage") or {}
     return {k: v for k, v in usage.items() if isinstance(k, str) and isinstance(v, int)}
+
+
+def _gateway_usage(
+    reported: dict[str, int], request: ChatRequest, completion: str
+) -> dict[str, int]:
+    """Prefer what the gateway reported, per field; label anything we had to estimate."""
+    if "prompt_tokens" in reported and "completion_tokens" in reported:
+        return reported
+    prompt_tokens, _ = request.estimate_tokens()
+    merged = dict(reported)
+    if "prompt_tokens" not in reported and prompt_tokens:
+        merged["prompt_tokens_estimated"] = prompt_tokens
+    if "completion_tokens" not in reported and completion:
+        merged["completion_tokens_estimated"] = -(-len(completion) // 4)
+    return merged
 
 
 def _json_object(data: str) -> dict[str, Any] | None:

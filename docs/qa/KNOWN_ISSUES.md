@@ -2,7 +2,7 @@
 
 **Purpose:** Centralized tracking of all known issues, bugs, limitations, and technical debt.
 
-**Status:** Updated 2026-12-13 — Reflects ADR-013 through ADR-016, 183 tests passing, PHASE1_ACCEPTANCE.md contracts.
+**Status:** Updated 2026-12-13 — Reflects ADR-013 through ADR-017, 250 tests passing, PHASE1_ACCEPTANCE.md contracts. The live table is [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) at the repo root; this file keeps the long-form entries.
 
 ---
 
@@ -40,8 +40,8 @@
 | ID | Severity | Type | Component | Status | Title |
 |----|----------|------|-----------|--------|-------|
 | K-01 | HIGH | SECURITY | Auth | OPEN | No rate limiting/Host checks for non-loopback (ADR-016 deferred) |
-| K-02 | HIGH | LIMITATION | Streaming | OPEN | No streaming (T-101 pending) |
-| K-03 | HIGH | LIMITATION | Persistence | OPEN | No persistence (T-102 pending) |
+| K-02 | HIGH | LIMITATION | Streaming | FIXED | No streaming (T-101) |
+| K-03 | HIGH | LIMITATION | Persistence | FIXED | No persistence (T-102) |
 | K-04 | HIGH | LIMITATION | Frontend | OPEN | No frontend/shell (T-106/107 pending) |
 | K-05 | HIGH | TECH_DEBT | CI/CD | OPEN | Windows-only verification (T-115 CI not run on GitHub) |
 | K-06 | MEDIUM | LIMITATION | Provider | OPEN | Only OpenAI wire format (T-104 pending) |
@@ -56,12 +56,12 @@
 | K-15 | MEDIUM | TECH_DEBT | Capabilities | OPEN | Capability evidence is `adapter_static` only |
 | K-16 | HIGH | SECURITY | Config | FIXED | ConfigError leaked ValidationError (T-118) |
 | K-17 | MEDIUM | SECURITY | WS | OPEN | Browser WS cannot send Authorization header |
-| K-18 | MEDIUM | LIMITATION | Runs | OPEN | Run state in-memory, no retention (T-102 P-8) |
-| K-19 | MEDIUM | LIMITATION | Runs | OPEN | SSE no resume from Last-Event-ID (T-102 P-8) |
+| K-18 | MEDIUM | LIMITATION | Runs | FIXED | Run state in-memory, no retention (T-102) |
+| K-19 | MEDIUM | LIMITATION | Runs | FIXED | SSE no resume from Last-Event-ID (T-102) |
 | K-20 | MEDIUM | SECURITY | Auth | OPEN | Session ownership model incomplete (T-102 P-9) |
 | K-21 | LOW | TECH_DEBT | Tests | OPEN | Hypothesis tests only run on CI (not local) |
-| K-22 | LOW | TECH_DEBT | Routing | OPEN | `allow_guess` wiring in api.py (K-23) |
-| K-23 | MEDIUM | TECH_DEBT | API | OPEN | `allow_guess` wiring in api.py (logged for Lead Engineer) |
+| K-22 | LOW | TECH_DEBT | Routing | FIXED | Pydantic `>=2.11` rename lost `populate_by_name` |
+| K-23 | MEDIUM | TECH_DEBT | API | FIXED | `allow_guess` wiring in api.py (T-101) |
 | ROUTING-001 | HIGH | BUG | Routing | FIXED | Capability filter missing on ambiguous models (ADR-014) |
 
 ---
@@ -72,30 +72,19 @@
 - **Severity:** HIGH
 - **Type:** SECURITY
 - **Component:** Auth
-- **Status:** OPEN (ADR-016 deferred)
-- **Related Tasks:** T-117 (R-1), ADR-016
-- **Description:** Auth is now mandatory unless `JARVIS_DEV=1`, but remote pairing and OS-level bind enforcement are deferred. A local browser page can still reach the loopback API.
-- **Fix Plan:** Implement R-1 (refuse non-loopback bind) and R-2/R-3/R-4 when remote access becomes a product requirement
+- **Status:** OPEN (ADR-016 deferred; R-1 shipped)
+- **Related Tasks:** T-117 (R-1 done, R-2…R-4 frozen), ADR-016
+- **Description:** Auth is mandatory unless `JARVIS_DEV=1`, peers must be loopback, and `python -m jarvis` refuses a non-loopback bind. Remote pairing does not exist; a hand-started `uvicorn` bypasses the bind guard. A local browser page can still reach the loopback API (Host/Origin checks reduce that).
+- **Fix Plan:** R-2/R-3/R-4 when remote access becomes a product requirement
 - **Blocked On:** Product decision (is remote access a feature?)
 
-### K-02: No Streaming (T-101 Pending)
-- **Severity:** HIGH
-- **Type:** LIMITATION
-- **Component:** Streaming
-- **Status:** OPEN
-- **Related Tasks:** T-101 (second per ADR-013)
-- **Description:** Chat responses arrive only when the provider finishes; poor UX for long answers and blocks early voice output.
-- **Fix Plan:** Implement `stream_chat()` on provider port, deltas as run events, capability `streaming` flipped with evidence
-- **Dependencies:** T-102 (persistence first per ADR-013)
+### K-02: No Streaming (T-101) — FIXED 2026-12-13
+- **Status:** FIXED
+- **Fix:** `stream: true` on `POST /api/v1/runs` emits `run.delta` events over the existing SSE/WS path; snapshot replay; per-chunk timeout; `error.partial_content`; adapter `stream_chat`; capability `streaming` supported as `reported`. Tests: `test_streaming.py` (28).
 
-### K-03: No Persistence (T-102 Pending)
-- **Severity:** HIGH
-- **Type:** LIMITATION
-- **Component:** Persistence
-- **Status:** OPEN (next per ADR-013)
-- **Related Tasks:** T-102 (first per ADR-013)
-- **Description:** Conversations are stateless; nothing survives a restart. Run state is in-memory (K-18).
-- **Fix Plan:** SQLite via stdlib `sqlite3`, ordered migrations, runs/events/messages (no `facts` in first slice)
+### K-03: No Persistence (T-102) — FIXED 2026-12-13
+- **Status:** FIXED
+- **Fix:** `backend/jarvis/storage.py`, stdlib `sqlite3`, ordered migrations, runs/events/conversations/messages, retention; restart recovery of interrupted runs. Tests: `test_persistence.py` (19) plus a two-process Uvicorn proof in `TEST_REPORT.md`.
 
 ### K-04: No Frontend/Shell (T-106/107 Pending)
 - **Severity:** HIGH
@@ -207,23 +196,13 @@
 - **Description:** Browser WS cannot attach bearer token; needs subprotocol/cookie/pairing.
 - **Fix Plan:** Short-lived ticket via subprotocol (implemented in security.py), pairing flow deferred
 
-### K-18: Run State In-Memory, No Retention
-- **Severity:** MEDIUM
-- **Type:** LIMITATION
-- **Component:** Runs
-- **Status:** OPEN
-- **Related Tasks:** T-102 (P-8)
-- **Description:** Restart loses queued/running/finished runs; retention grows unbounded.
-- **Fix Plan:** SQLite persistence with retention policy (T-102 P-8)
+### K-18: Run State In-Memory, No Retention — FIXED 2026-12-13
+- **Status:** FIXED
+- **Fix:** SQLite persistence (`backend/jarvis/storage.py`) with ordered migrations, WAL, and a retention sweep; a restart recovers unfinished runs as `failed`/`interrupted`. Tests: `test_retention_evicts_old_rows`, `test_retention_never_deletes_named_conversations`, `test_runs_survive_restart`, `test_interrupted_run_is_recovered_as_failed`.
 
-### K-19: SSE No Resume from Last-Event-ID
-- **Severity:** MEDIUM
-- **Type:** LIMITATION
-- **Component:** Runs
-- **Status:** OPEN
-- **Related Tasks:** T-102 (P-8)
-- **Description:** Client reconnecting with `Last-Event-ID` replays nothing; must re-read run.
-- **Fix Plan:** Add replay IDs when T-102 lands (P-8)
+### K-19: SSE No Resume from Last-Event-ID — FIXED 2026-12-13
+- **Status:** FIXED
+- **Fix:** Events are stored per run (bounded at `MAX_STORED_EVENTS = 1000`) and `GET /runs/{id}/events` resumes after `Last-Event-ID`; `GET /api/v1/events` replays stored events. Tests: `test_sse_resume_with_last_event_id_skips_seen_deltas`, `test_event_replay_after_restart`, `test_events_are_bounded_per_run`.
 
 ### K-20: Session Ownership Model Incomplete
 - **Severity:** MEDIUM
@@ -243,14 +222,9 @@
 - **Description:** Property tests use Hypothesis which is only installed in CI; Windows-only local runs skip them.
 - **Fix Plan:** CI runs them; document in PHASE1_ACCEPTANCE.md C-4
 
-### K-22/K-23: `allow_guess` Wiring in api.py
-- **Severity:** LOW/MEDIUM
-- **Type:** TECH_DEBT
-- **Component:** API/Routing
-- **Status:** OPEN
-- **Related Tasks:** T-116, K-23
-- **Description:** `ModelRouter.resolve()` has `allow_guess` parameter but `api.py` doesn't pass it from request.
-- **Fix Plan:** Lead Engineer to wire `allow_guess=True` in `api.py` for v1 runs endpoint (logged as K-23)
+### K-22/K-23: `allow_guess` Wiring in api.py — FIXED 2026-12-13
+- **Status:** FIXED
+- **Fix:** the runs route passes `allow_guess=bool(required)` (and adds `streaming` to the required capabilities for a streamed request), so ADR-014 narrowing is reachable from a client but never guesses without a requirement. K-22 (Pydantic `>=2.11` rename) closed by requiring `pydantic>=2.11` and using `validate_by_name`. Tests: `test_stream_flag_narrows_an_ambiguous_model`, `test_non_streaming_request_keeps_ambiguity_an_error`.
 
 ---
 
@@ -263,7 +237,7 @@
 - **Status:** FIXED (2026-12-13)
 - **Description:** `ModelRouter` had no capability filter. Two providers advertising `shared`, request requiring `streaming` → failure even when exactly one provider supported it.
 - **Fix:** `resolve(model, required, allow_guess=True)` filters ambiguous bare models by capability; 4 tests added
-- **Verification:** 4 new tests in `test_routing.py` pass; 183 total tests pass
+- **Verification:** 4 new tests in `test_routing.py` pass; suite now 250 tests passing (2026-12-13)
 
 ### K-16: ConfigError Leaked ValidationError (T-118)
 - **Severity:** WAS HIGH
@@ -324,4 +298,4 @@
 
 ---
 
-*Updated 2026-12-13 — Reflects ADR-013 through ADR-016, 183 tests passing, PHASE1_ACCEPTANCE.md contracts, ROUTING-001 fixed.*
+*Updated 2026-12-13 — Reflects ADR-013 through ADR-017, 250 tests passing, PHASE1_ACCEPTANCE.md contracts, ROUTING-001 fixed.*

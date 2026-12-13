@@ -54,7 +54,11 @@ secrets/
 *.env.secret
 
 # Database
+# The runtime store (T-102) and the test store live here; both are machine state, never code.
+data/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 

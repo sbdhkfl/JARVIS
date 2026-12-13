@@ -1,9 +1,10 @@
 # Security review
 
 Scope: Phase 0 backend plus T-009/T-103/T-105/T-112/T-113/T-114/T-116/T-117/T-118, reviewed
-2026-12-12 by the Lead Engineer. T-117 controls were exercised in the current local test suite;
-OS-level bind enforcement, proxy deployment and remote pairing remain unverified/open. This is a
-first-party review; the independent review lives in
+2026-12-12 by the Lead Engineer; T-102/T-101/T-104 and T-117 R-1 added and re-reviewed by the
+architect on 2026-12-13. T-117 controls were exercised in the current local test suite; OS-level bind
+enforcement now exists for the supported entry point (`python -m jarvis`), while proxy deployment and
+remote pairing remain unverified/open. This is a first-party review; the independent review lives in
 `docs/architecture/implementation-review.md` and `docs/qa/`.
 
 ## Controls in place
@@ -22,8 +23,10 @@ first-party review; the independent review lives in
 | Input validation | `config.py`, `api.py` | Pydantic `extra="forbid"`; ≤200 messages; ≤100k chars per message; ≤400k chars total; temperature 0–2; positive `max_tokens`; model id ≤200 chars |
 | Request timeouts | `config.py`, `openai_compat.py` | default 60 s; timeout/transport failures become sanitized 502s, never hangs |
 | No silent model misrouting | `routing.py` | ambiguous bare models rejected; prompts cannot be sent to the wrong vendor by config order; required capabilities fail closed |
-| Run API controls | `api.py`, `runs.py` | `Idempotency-Key` is mandatory and validated (8–128 safe chars); same key + different body → `409`; runs are capability-gated before any provider call; cancel is idempotent; non-null `session_id` is rejected until ownership exists. Shared-token auth is not per-client or per-session isolation; state remains in-memory and unbounded. |
-| Local request boundary | `security.py`, `api.py` | HTTP and WebSocket requests require a loopback peer and local matching Host/Origin; per-peer token-bucket rate and concurrency limits are bounded/configurable; browser WebSocket auth uses a bearer-protected 30-second one-use ticket. This does not enforce the listening socket's bind address or provide remote pairing. |
+| Run API controls | `api.py`, `runs.py` | `Idempotency-Key` is mandatory and validated (8–128 safe chars); same key + different body → `409`; runs are capability-gated before any provider call; cancel is idempotent; non-null `session_id` is rejected until ownership exists. Shared-token auth is not per-client or per-session isolation. |
+| Durable run storage | `storage.py`, `runs.py` | Runs, events, conversations and messages persist in a local SQLite file (`JARVIS_DB_FILE`); every query is parameterized, hostile text is stored byte-identically; retention is bounded (30 d runs, 180 d messages, 90 d only for empty *unnamed* conversations) — a user's named conversation is never auto-deleted. A run interrupted by a restart is closed as `failed`/`interrupted`, never left `running`. Idempotency keys are claimed by `UPDATE`, so a replay cannot overwrite an existing run. |
+| Streaming output | `runs.py`, `providers/openai_compat.py` | Deltas are stored and replayed like any event; a mid-stream failure keeps only the text already received and never echoes the upstream body (ADR-010/ADR-017); the adapter retries **only** HTTP 429, once, with capped backoff, and only for bodies ≤ 64 KiB, so a retry cannot replay a large prompt; missing gateway usage is stored as clearly labelled `*_estimated` fields and never overwrites a measured value (ADR-017). |
+| Local request boundary | `security.py`, `api.py`, `__main__.py` | HTTP and WebSocket requests require a loopback peer and local matching Host/Origin; per-peer token-bucket rate and concurrency limits are bounded/configurable; browser WebSocket auth uses a bearer-protected 30-second one-use ticket. **`python -m jarvis` refuses any non-loopback `--host` before Uvicorn binds** (R-1, `test_server_entrypoint.py`); remote pairing does not exist. A hand-started `uvicorn` skips that guard. |
 | Client cannot grant itself tools | `api.py` | `tool_policy` accepts only `"disabled"`; a request cannot enable tools ahead of the permission-gated registry (T-110) |
 
 Adversarial tests already in the suite: sentinel secret inside an upstream 401 body
@@ -41,10 +44,11 @@ Do not regress this by formatting `exc` directly or chaining the `ValidationErro
 
 ## Gaps that must close before any non-localhost use
 
-1. **No OS-level bind enforcement or remote pairing.** The app refuses non-loopback peers, but a
-   Uvicorn socket may still listen on `0.0.0.0`; do not expose it directly or through a proxy.
-   Remote access requires an explicit, reviewed pairing flow and bind enforcement before T-117
-   can close.
+1. **No OS-level bind enforcement outside the supported entry point (R-1 done, R-2 open).** The app
+   refuses non-loopback peers, and `python -m jarvis` refuses a non-loopback `--host` before Uvicorn
+   starts. A hand-written `uvicorn` command, a `--reload` worker or a WSGI wrapper bypasses that
+   guard, and there is no remote pairing. Do not expose the service directly or through a proxy;
+   closing T-117 still needs the reviewed pairing flow.
 2. **Local controls are not a multi-user boundary.** Host/Origin checks and per-peer limits reduce
    browser abuse and local resource exhaustion; shared bearer tokens do not establish user or
    session ownership. Keep non-null `session_id` rejected.
@@ -57,9 +61,10 @@ Do not regress this by formatting `exc` directly or chaining the `ValidationErro
    remain bound to loopback and must not forward non-loopback clients.
 6. **Event contents will need scoping.** Once events carry message deltas, a multi-client setup
    needs per-session scoping.
-7. **Run retention is unbounded and in-memory.** Prompts and completions live in process memory
-   until restart; there is no retention policy yet (K-18). SSE cannot resume from `Last-Event-ID`
-   (K-19).
+7. **Retention is bounded but the database is unencrypted local state (K-18/K-19 closed).** Prompts
+   and completions persist in `data/jarvis.db` until retention evicts them (30 d runs, 180 d
+   messages); anyone with file-system access to that file reads them, and nothing encrypts it. SSE
+   resumes from `Last-Event-ID`, bounded by the stored 1000 events per run.
 8. **No session ownership or per-client run isolation.** A non-null `session_id` now fails closed
    with 422, but all clients that possess the shared bearer token are authorized against the same
    run store. Do not treat run IDs as access control; design owner identity and per-run checks

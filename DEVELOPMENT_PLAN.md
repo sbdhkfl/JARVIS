@@ -5,7 +5,7 @@ Phases are ordered so each one is useful on its own and testable without the nex
 | Phase | Goal | Exit criteria | Tasks |
 | --- | --- | --- | --- |
 | 0 — done | Core backend: providers, routing, events, API | 47 tests pass; real server serves `/health`, `/providers`, `/chat`; documented | T-001 … T-008 |
-| 1 | Persistence, then streaming (+ auth done) | **Order per ADR-013: T-102 → T-101.** Conversations and runs survive restart; tokens stream as run events; unauthenticated callers rejected | T-102, T-101, T-103 (done) |
+| 1 — done | Persistence, streaming, adapter fidelity (+ auth) | **Order per ADR-013: T-102 → T-101 → T-104.** Ran 2026-12-13: conversations, messages, runs and events survive a restart (verified across two real server processes); tokens stream as `run.delta` events over the existing SSE/WS path and stay readable afterwards; unauthenticated callers rejected; the adapter streams, retries only 429 and labels estimated usage | T-101, T-102, T-103, T-104, T-117 R-1 (done) |
 | 2 | Provider breadth and capability routing | Anthropic + Gemini native adapters **when a native-only feature is proven missing** (compatible endpoints already cover them); per-model capabilities (vision, tools, JSON); router can demand a capability (done: T-105) | T-104 (after T-102; before/with T-110), T-105 (done) |
 | 3 | Frontend | React/TypeScript dashboard (chat, provider status, event log) with a Playwright round-trip | T-106 |
 | 4 | Desktop shell | Tauri window boots the dashboard against the local backend — **blocked: no Rust toolchain** | T-107 |

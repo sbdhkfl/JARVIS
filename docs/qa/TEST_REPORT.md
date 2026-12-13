@@ -1,6 +1,10 @@
 # JARVIS Test Report
 
-**Status:** Phase 0 + v1 + Security Complete — **183 Tests Passing**  
+> **Superseded 2026-12-13.** The current, verified numbers live in [../../TEST_REPORT.md](../../TEST_REPORT.md)
+> (250 tests passing, ruff/mypy clean). This file is a historical QA snapshot (183 tests, before
+> T-102/T-101/T-104 landed); its numbers and the "Complete" status above are no longer current.
+
+**Status:** Phase 0 + v1 + Security snapshot — **183 Tests Passing**  
 **Date:** 2026-12-13  
 **Test Lead:** JARVIS QA Team (DeepSeek Harness / NVIDIA API)
 

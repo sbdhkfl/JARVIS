@@ -1,6 +1,12 @@
 # JARVIS Architecture Review
 
-**Status:** Phase 0 + v1 + Security Complete — Phase 1 Order Confirmed (ADR-013)  
+> **Historical snapshot (2026-12-13, 183 tests).** Since this review, T-102 (SQLite persistence),
+> T-101 (streaming), T-104 (adapter fidelity) and T-117 R-1 (loopback bind refusal) shipped, and the
+> suite is 250 tests. See [../../TEST_REPORT.md](../../TEST_REPORT.md) and
+> [../../KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) for the current state; the "in-memory run store"
+> findings below were fixed by T-102.
+
+**Status:** Phase 0 + v1 + Security snapshot — Phase 1 Order Confirmed (ADR-013)  
 **Date:** 2026-12-13  
 **Reviewer:** JARVIS QA Team (DeepSeek Harness / NVIDIA API)
 
