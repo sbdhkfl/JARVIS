@@ -17,7 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
-    "pytest-asyncio>=0.24",
+    "pytest-asyncio>=1.5.0",
     "ruff>=0.17",
     "mypy>=1.11",
     # Property tests in test_phase1_adversarial.py are defined only when Hypothesis
