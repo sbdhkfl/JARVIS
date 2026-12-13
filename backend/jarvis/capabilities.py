@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from typing import Any, Literal
 
@@ -46,8 +46,17 @@ class Capability(BaseModel):
 def capabilities_for(
     overrides: Mapping[str, bool | None] | None,
     adapter_version: str,
+    implemented: Collection[str] = (),
+    unverified: Collection[str] = (),
 ) -> dict[str, Capability]:
-    """Merge adapter-static limits with user overrides (the only supported override source)."""
+    """Merge adapter-static limits with user overrides (the only supported override source).
+
+    `implemented` names capabilities the adapter code implements but has not probed: they are
+    `adapter_static`/`reported` — supported because the code path exists, not yet `verified`
+    against a real vendor (ADR-008 evidence honesty). `unverified` says the same about adapter
+    limits that stay `False`: the code cannot do it, but no vendor check was made either.
+    User overrides win over both and are always `user_override`/`reported`.
+    """
     overrides = overrides or {}
     result: dict[str, Capability] = {}
     for name, adapter_limit in ADAPTER_LIMITS.items():
@@ -58,14 +67,47 @@ def capabilities_for(
                     source="user_override", adapter_version=adapter_version, confidence="reported"
                 ),
             )
+        elif name in implemented:
+            result[name] = Capability(
+                supported=True,
+                evidence=CapabilityEvidence(
+                    source="adapter_static", adapter_version=adapter_version, confidence="reported"
+                ),
+            )
         else:
+            confidence: Literal["verified", "reported"] = (
+                "reported" if name in unverified else "verified"
+            )
             result[name] = Capability(
                 supported=adapter_limit,
                 evidence=CapabilityEvidence(
-                    source="adapter_static", adapter_version=adapter_version, confidence="verified"
+                    source="adapter_static",
+                    adapter_version=adapter_version,
+                    confidence=confidence,
                 ),
             )
     return result
+
+
+def test_only_capabilities(
+    overrides: Mapping[str, bool | None] | None,
+    adapter_version: str,
+    implemented: Collection[str] = (),
+) -> dict[str, Capability]:
+    """Test hook: no model is trustworthy yet, so a declared support is only a claim (ADR-008).
+
+    `implemented` names capabilities the fake adapter actually implements (code path exists):
+    `adapter_static`/`reported`, never `verified` against a real vendor.
+    """
+    records = capabilities_for(overrides, adapter_version, implemented=implemented)
+    return {
+        name: record.model_copy(
+            update={"evidence": record.evidence.model_copy(update={"confidence": "reported"})}
+        )
+        if record.supported is True
+        else record
+        for name, record in records.items()
+    }
 
 
 def validate_overrides(

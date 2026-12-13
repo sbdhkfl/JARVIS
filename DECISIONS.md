@@ -47,11 +47,13 @@ frozen dataclasses.
 **Tradeoff.** Two styles in one codebase; justified by validation needs on one side and zero
 overhead on the other.
 
-## ADR-006 — Windows `.venv`, no packaging step yet
+## ADR-006 — Windows `.venv`, editable install via `pyproject.toml`
 
-**Decision.** Dependencies installed into a project-local `.venv`; `pyproject.toml` exists for
-future `pip install -e .` but nothing is published or deployed.
-**Tradeoff.** CI and Linux verification still pending (K-11).
+**Decision.** Dependencies are installed into a project-local `.venv`;
+`pip install -e ".[dev]"` works from the repo root with setuptools, `package-dir = {"" = "backend"}`
+and a `[tool.mypy]` config. Nothing is published or deployed.
+**Tradeoff.** the editable install is what CI uses, so packaging cannot silently rot — but the
+package is still local-only and untested on Linux/macOS until T-115 runs.
 
 ## ADR-007 — Begin with a modular monolith
 
@@ -95,13 +97,118 @@ returns that safe message; `chat.failed` events carry only `provider`, `model`, 
 **Tradeoff.** Less debugging detail from upstream. If diagnostics are needed later, add an
 opt-in, redacted debug channel — never the raw body in default paths.
 
-## ADR-011 — Static client token is opt-in, not a substitute for pairing
+## ADR-011 — Client token is mandatory outside an explicit dev flag, not a substitute for pairing
 
 **Context.** ARCH-R03 requires authorization before any exposure; the architecture sanctions a
 "per-install client token" for privileged routes while a pairing design is pending.
-**Decision.** `JARVIS_CLIENT_TOKEN` enables bearer auth on all privileged routes (health stays
-open). Unset means open on loopback, which is the documented local dev mode, not a claim of
-security. Constant-time comparison, no echo, no logging.
-**Tradeoff.** Open by default keeps first-run friction low but means any local process can call
-`/chat`; T-117 (Host/Origin checks, rate limits, pairing) must land before the app is exposed
-beyond a trusted local machine or ships to non-technical users.
+**Decision (updated 2026-12-12, supersedes the opt-in wording).** `JARVIS_CLIENT_TOKEN` is
+**required at startup** on all privileged routes (health stays open); `load_settings()` refuses to
+start without it unless `JARVIS_DEV=1`, which bypasses authentication for development only.
+It does not enforce a loopback socket bind. T-117 now rejects non-loopback peers and validates
+local Host/Origin, but the operator must still bind to `127.0.0.1`; remote pairing is not
+implemented. Constant-time comparison, no echo, no logging. Programmatic `Settings()` defaults to
+dev mode so tests and embedded use stay simple; a real server goes through `load_settings()`.
+**Tradeoff.** First run now needs one token, or an explicit dev flag. That friction is the point:
+the old default let any local process spend the user's credits. T-117's local Host/Origin checks,
+rate limits and browser ticket are implemented; remote pairing and socket-bind enforcement remain
+open before any exposure beyond a trusted local machine.
+
+### T-117 decision — Remote API access stays disabled until explicit pairing
+
+**Context.** A per-install bearer token is not a user identity, browsers cannot attach that token
+to WebSocket handshakes, and an operator may accidentally bind the service to a public interface.
+**Decision.** Accept API and WebSocket traffic only from loopback peers with local matching
+Host/Origin values. Apply bounded per-peer rate/concurrency limits. Browser WebSockets obtain a
+30-second one-use ticket from a bearer-protected endpoint; the ticket is peer-bound and sent via a
+WebSocket subprotocol, not a URL. Refuse all non-loopback peers until a separately reviewed pairing
+flow and bind enforcement exist. Operators must still bind Uvicorn to `127.0.0.1` and must not
+expose the service through a proxy.
+**Tradeoff.** No LAN/remote use is supported yet; the request guard cannot prevent a socket from
+listening on a public interface. The simple local ticket does not establish per-user or session
+ownership.
+
+## ADR-012 — Runs are in-memory, terminal-safe and idempotent
+
+**Context.** The v1 contract defines `/runs` but no data model is settled; ARCH's final sync asked
+for `Idempotency-Key` in the first slice and accepted in-memory state before T-102 persistence.
+**Decision.** `RunStore` holds runs and their event history in process memory. A run is one
+asyncio task; terminal states are immutable; events use a versioned envelope and the SSE stream
+emits keepalives and ends after the terminal event. `Idempotency-Key` is mandatory (8–128 chars);
+a replay returns the first run with `idempotent-replay: true`, and the same key with a different
+body is `409`. Required capabilities are checked before the provider is called.
+**Tradeoff.** A restart loses queued/running/finished runs and retention is unbounded (K-18), and
+SSE cannot resume from `Last-Event-ID` (K-19). Accepted because persisting runs before the data
+model is settled would bake in the wrong schema; T-102 replaces this store.
+
+## ADR-014 — Ambiguous model + a required capability: narrow, never guess
+
+**Context.** The `ModelRouter` docstring promised that the routing order never guesses a bare,
+ambiguous model name (ADR-003). A capability-aware caller then cannot express "any provider that can
+do streaming for model X", which is the normal client request. The QA contracts
+(`docs/qa/PHASE1_TEST_STRATEGY.md`, `docs/qa/PHASE1_ACCEPTANCE.md`) also assume a filter. The code
+had no filter (found by ARCH while reviewing the CI property test): with two providers advertising
+`shared`, a request requiring `streaming` raised `RouterError` even when exactly one provider
+supported it.
+
+**Decision.** `resolve(model, required, allow_guess=False)` gets a narrow exception: when the bare
+name is ambiguous **and** `required` is non-empty, the providers that can serve *all* required
+capabilities are considered; exactly one → that provider. Zero or several → the same ambiguity
+`RouterError`. A bare name **without** `required` is still never guessed, and qualified
+`provider/model` names stay capability-checked. `allow_guess` is internal (no API field): the API
+passes `allow_guess=True` because it has already validated the capability names and owns the
+`capability_*` error mapping.
+
+**Tradeoff.** Two ways to reach the same model string; documented here and in the module docstring,
+and covered by three tests (with/without requirement, qualified name). Slightly more router code in
+exchange for not forcing clients to know provider names.
+
+## ADR-015 — CI must not assert a weaker rule than the product
+
+**Context.** While porting the suite to CI (T-115), ARCH read the two Hypothesis property tests in
+`test_phase1_adversarial.py`. They encode the assumption "an ambiguous bare model is resolved by
+capabilities". That assumption is the *narrow* ADR-014 behaviour, not the general one: with no
+capability requirement, ambiguity must fail. They also could never have passed on the Ubuntu legs
+where Hypothesis is installed. The product code was quiet only because every adapter capability is
+`false` (ADR-008), so a capability filter could never have been exercised: green tests over dead
+code.
+
+**Decision.** (1) Test code may not claim a guarantee the product does not provide; a property test
+asserts the *safety* clause (never route to a provider lacking a required capability) and the
+ambiguity rule, not a convenience behaviour. (2) When a contract document (QA strategy) describes
+a behaviour the code does not have, the code is fixed to match the contract rather than the
+contract being relaxed — here ADR-014. (3) `FakeProvider` reports declared support as
+`confidence="reported"` (`capabilities.test_only_capabilities`), because no model can be trusted
+yet; otherwise a test would assert the *unverified* case while claiming the verified one (ADR-008).
+
+**Tradeoff.** Tests are slightly longer and the router gained an internal flag. In exchange the
+capability filter is now proven on Windows, and a future adapter that flips `streaming` to `true`
+will not be the first code path to exercise it.
+
+## ADR-016 — Remote exposure is not a feature yet; the app stays loopback-only
+
+**Context.** T-117 closed the local attack surface (peer/Host/Origin checks, rate and concurrency
+limits, one-use WS tickets) but three items from `SECURITY_REVIEW.md` stay open: OS-level loopback
+bind enforcement, a pairing flow for non-loopback use, and proxy handling (`X-Forwarded-For`,
+Host rewriting). Each one assumes an answer to "is remote access a product requirement?". Nothing
+in the plan says it is.
+
+**Decision.** Remote access is **not** scheduled. (1) `T-117` R-1 (refuse to start on a
+non-loopback bind) is the only item to implement, because it removes a footgun without assuming a
+product. (2) Pairing (R-2) and proxy support (R-3/R-4) stay unimplemented and listed in
+`KNOWN_ISSUES.md` until a product decision is recorded here. (3) No phase 2–6 feature may require
+a non-loopback bind to work.
+
+**Tradeoff.** Remote control (phone, second machine) is impossible for now. That is the honest
+state of the security model: the API authenticates a *local* client, it does not defend a
+network-exposed service.
+
+## ADR-013 — Phase 1 order: T-102 → T-101 → T-104
+
+**Context.** Of the three remaining Phase 1 tasks, persistence is the seam every later feature
+depends on, streaming gates the first UI and the capability record, and the native Anthropic/Gemini
+adapters add fidelity for vendors already reachable through the compatible adapter.
+**Decision.** Persistence (SQLite via stdlib `sqlite3` behind a port with ordered migrations; closes
+K-18/K-19/K-20) first, streaming second, native adapters third — and native adapters use `httpx`,
+not vendor SDKs, with no new runtime dependencies for any of the three.
+**Tradeoff.** Streaming (the most visible demo) waits; native fidelity (K-07) waits longer. Full
+rationale, the T-104 constraints and the open items: [`docs/decisions/ADR-013-phase1-work-order.md`](docs/decisions/ADR-013-phase1-work-order.md).

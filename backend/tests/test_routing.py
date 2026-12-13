@@ -4,7 +4,7 @@ import pytest
 from jarvis.config import ProviderConfig, Settings
 from jarvis.providers.openai_compat import OpenAICompatibleProvider
 from jarvis.providers.registry import ProviderRegistry, UnknownProvider, build_registry
-from jarvis.routing import ModelRouter, RouterError
+from jarvis.routing import CapabilityError, ModelRouter, RouterError
 
 from .conftest import FakeProvider
 
@@ -35,6 +35,51 @@ def test_bare_model_shared_by_two_providers_is_ambiguous() -> None:
     b = FakeProvider("b", ("shared",))
     with pytest.raises(RouterError, match="advertised by several providers"):
         make_router(a, b).resolve("shared")
+
+
+def test_guessed_resolution_still_rejects_ambiguity_without_a_capability() -> None:
+    # ADR-003 exception is narrow: a bare name with no requirement is never guessed.
+    a = FakeProvider("a", ("shared",))
+    b = FakeProvider("b", ("shared",))
+    with pytest.raises(RouterError, match="advertised by several providers"):
+        make_router(a, b).resolve("shared", allow_guess=True)
+
+
+def test_guessed_resolution_filters_ambiguous_name_by_capability() -> None:
+    # The only capability an adapter can currently prove is `streaming` (implemented, T-101),
+    # so the losing provider proves its absence with an explicit user override.
+    a = FakeProvider("a", ("shared",), capability_overrides={"shared": {"streaming": False}})
+    b = FakeProvider("b", ("shared",))
+    provider, model = make_router(a, b).resolve("shared", ["streaming"], allow_guess=True)
+    assert provider is b
+    assert model == "shared"
+
+
+def test_guessed_resolution_never_picks_an_incapable_provider() -> None:
+    # Ambiguity that no provider can resolve by capability stays an error, never a pick.
+    a = FakeProvider("a", ("other",), capability_overrides={"other": {"streaming": False}})
+    b = FakeProvider("b", ("other",), capability_overrides={"other": {"streaming": False}})
+    with pytest.raises(RouterError, match="advertised by several providers"):
+        make_router(a, b).resolve("other", ["streaming"], allow_guess=True)
+    with pytest.raises(CapabilityError, match="not supported"):
+        make_router(a).resolve("a/other", ["streaming"], allow_guess=True)
+
+
+def test_guessed_resolution_keeps_qualified_names_capability_checked() -> None:
+    a = FakeProvider("a", ("shared",), capability_overrides={"shared": {"streaming": False}})
+    with pytest.raises(CapabilityError, match="not supported"):
+        make_router(a).resolve("a/shared", ["streaming"], allow_guess=True)
+    provider, model = make_router(a).resolve("a/shared", allow_guess=True)
+    assert provider is a
+    assert model == "shared"
+
+
+def test_streaming_is_advertised_as_implemented_not_verified() -> None:
+    # Evidence honesty (ADR-008): implemented by our adapter, never claimed as vendor-verified.
+    provider = FakeProvider("a", ("m1",)).capabilities("m1")["streaming"]
+    assert provider.supported is True
+    assert provider.evidence.source == "adapter_static"
+    assert provider.evidence.confidence == "reported"
 
 
 def test_ambiguous_bare_model_is_resolved_by_qualified_name() -> None:
@@ -106,3 +151,28 @@ def test_build_registry_from_settings_creates_openai_compatible_provider() -> No
     provider = build_registry(settings).get("p")
     assert isinstance(provider, OpenAICompatibleProvider)
     assert provider.models() == ["m"]
+
+def test_required_capability_passes_when_supported() -> None:
+    provider = FakeProvider("a", ("m1",))
+    resolved, model = make_router(provider).resolve("m1", ["streaming"])
+    assert resolved is provider
+    assert model == "m1"
+
+
+def test_required_capability_false_is_rejected() -> None:
+    provider = FakeProvider("a", ("m1",), capability_overrides={"m1": {"streaming": False}})
+    with pytest.raises(CapabilityError, match="not supported") as caught:
+        make_router(provider).resolve("m1", ["streaming"])
+    assert caught.value.code == "capability_unsupported"
+
+
+def test_required_capability_unknown_name_is_rejected() -> None:
+    with pytest.raises(CapabilityError) as caught:
+        make_router(FakeProvider("a", ("m1",))).resolve("m1", ["telepathy"])
+    assert caught.value.code == "capability_unknown"
+
+
+def test_required_capability_null_is_not_treated_as_supported() -> None:
+    provider = FakeProvider("a", ("m1",), capability_overrides={"m1": {"vision": None}})
+    with pytest.raises(CapabilityError, match="not verifiable"):
+        make_router(provider).resolve("m1", ["vision"])

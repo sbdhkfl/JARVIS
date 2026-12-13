@@ -1,5 +1,7 @@
 # Security, Autonomy and Trust Boundaries
 
+**Status:** Target security architecture. The current backend has token auth, safe error handling, loopback-peer plus Host/Origin checks, bounded per-peer rate/concurrency limits, and one-use local browser WebSocket tickets. It does not enforce the listening socket's bind address or implement remote pairing, session ownership, durable audit records or tool sandboxing. `JARVIS_DEV=1` bypasses bearer auth; it is not an exposure control.
+
 ## Threat posture
 
 Assume user prompts, retrieved documents, web pages, model output, provider errors, tool output, clipboard/screen content and event payloads may contain malicious instructions or secrets. Treat them as data. A model must not grant itself tools, change permissions, or override application policy through natural-language instructions.

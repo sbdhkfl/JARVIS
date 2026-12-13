@@ -7,17 +7,19 @@ llama.cpp server, OpenRouter and most local runtimes: one HTTP shape, many vendo
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Mapping
+import json
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
-from ..capabilities import Capability, capabilities_for
+from ..capabilities import CAPABILITY_NAMES, Capability, capabilities_for
 from ..urls import safe_endpoint_host, validate_base_url
 from .base import (
     ChatRequest,
     ChatResponse,
+    ChatStreamEvent,
     EndpointKind,
     ProviderDescriptor,
     ProviderError,
@@ -63,7 +65,15 @@ class OpenAICompatibleProvider:
         )
 
     def capabilities(self, model_id: str) -> dict[str, Capability]:
-        return capabilities_for(self._capability_overrides.get(model_id), ADAPTER_VERSION)
+        # Streaming is implemented here (`stream_chat`): supported, but only `reported` until a
+        # real vendor stream is observed. Every other capability is unimplemented and equally
+        # unproven against a vendor, so none of them is presented as `verified` (ADR-008).
+        return capabilities_for(
+            self._capability_overrides.get(model_id),
+            ADAPTER_VERSION,
+            implemented={"streaming"},
+            unverified=CAPABILITY_NAMES,
+        )
 
     def _headers(self) -> dict[str, str]:
         headers = {"content-type": "application/json"}
@@ -122,13 +132,93 @@ class OpenAICompatibleProvider:
         if not isinstance(content, str):
             raise ProviderError(f"{self.name}: provider returned a malformed response")
 
-        usage = data.get("usage") or {}
         return ChatResponse(
             provider=self.name,
             model=str(data.get("model") or request.model),
             content=content,
-            usage={k: v for k, v in usage.items() if isinstance(k, str) and isinstance(v, int)},
+            usage=_usage(data),
         )
+
+    async def stream_chat(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
+        """Yield one delta per upstream chunk, then a final event with aggregated usage."""
+        payload: dict[str, Any] = {
+            "model": request.model,
+            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "stream": True,
+        }
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.max_tokens is not None:
+            payload["max_tokens"] = request.max_tokens
+        # Usage in the final chunk is opt-in on the OpenAI wire format.
+        payload["stream_options"] = {"include_usage": True}
+
+        model = request.model
+        usage: dict[str, int] = {}
+        try:
+            async with (
+                httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client,
+                client.stream(
+                    "POST",
+                    f"{self._base_url}/chat/completions",
+                    json=payload,
+                    headers=self._headers(),
+                ) as response,
+            ):
+                if response.status_code >= 400:
+                    # Read nothing of the body: only the status is safe to surface.
+                    raise ProviderError(
+                        f"{self.name}: upstream returned HTTP {response.status_code}",
+                        code="provider_unavailable",
+                        retryable=response.status_code in {408, 429}
+                        or response.status_code >= 500,
+                        upstream_status=response.status_code,
+                    )
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue  # comments, keepalives, blank separators
+                    data = line[len("data:") :].strip()
+                    if data == "[DONE]":
+                        break
+                    chunk = _json_object(data)
+                    if chunk is None:
+                        raise ProviderError(
+                            f"{self.name}: provider returned a malformed response"
+                        )
+                    model = str(chunk.get("model") or model)
+                    usage = _usage(chunk) or usage
+                    choices = chunk.get("choices") or []
+                    delta = (choices[0] or {}).get("delta") if choices else None
+                    text = (delta or {}).get("content")
+                    if isinstance(text, str) and text:
+                        yield ChatStreamEvent(delta=text)
+        except ProviderError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                f"{self.name}: request timed out", code="timed_out", retryable=True
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(
+                f"{self.name}: transport error ({type(exc).__name__})",
+                code="provider_unavailable",
+                retryable=True,
+            ) from exc
+        # The end marker carries the aggregated usage (empty dict when the gateway omits it).
+        yield ChatStreamEvent(delta="", usage=usage, model=model)
+
+
+def _usage(data: Mapping[str, Any]) -> dict[str, int]:
+    usage = data.get("usage") or {}
+    return {k: v for k, v in usage.items() if isinstance(k, str) and isinstance(v, int)}
+
+
+def _json_object(data: str) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(data)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _endpoint_kind(base_url: str) -> EndpointKind:

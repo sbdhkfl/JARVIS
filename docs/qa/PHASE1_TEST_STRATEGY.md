@@ -4,11 +4,18 @@
 **Date:** 2026-12-12  
 **Author:** JARVIS QA Team (DeepSeek Harness / NVIDIA API)
 
+> **Proposed test strategy, not execution evidence or an authoritative task sign-off.** Some cases
+> below remain unimplemented; consult root `TEST_REPORT.md`, `TASKS.md`, and
+> `docs/architecture/implementation-review.md` for current results and task status. Hypothesis
+> examples are not collected unless the dependency is installed (it is currently absent).
+
 ---
 
 ## Purpose
 
-This document defines the test requirements for Phase 1 tasks (T-105, T-116, T-117, T-101, T-102, T-104). Each task must include these adversarial cases before marking `done`.
+This document proposes test requirements for Phase 1 tasks (T-105, T-116, T-117, T-101, T-102,
+T-104). Treat them as acceptance targets only when confirmed in the current task record; do not
+infer implementation or completion from a test case being listed here.
 
 ---
 
@@ -75,7 +82,12 @@ def test_routing_respects_capability_constraints(providers, required):
 - Idempotency-Key required in first slice
 - In-memory state first (terminal-only audit later)
 
-### Acceptance Criteria (from TASKS.md FINAL SYNC)
+### Historical Proposed Acceptance Criteria (attribution unverified)
+The original criteria below were attributed to a `TASKS.md FINAL SYNC`, but that coordination
+claim was not corroborated and is not authoritative by itself. The present implementation is a
+first slice; use the current task record and implementation review before treating any item as
+approved acceptance.
+
 - `POST /runs` → `202 {run_id, state, events_url, cancel_url}`
 - `GET /runs/{id}` returns run state
 - `GET /runs/{id}/events` SSE stream with `run.started`, `run.progress`, `run.completed`/`run.failed`
@@ -122,6 +134,10 @@ def test_routing_respects_capability_constraints(providers, required):
 
 ### Spec Reference
 - `docs/architecture/security.md` — Mandatory auth outside `JARVIS_DEV=1`
+
+These are acceptance targets, not evidence of current behavior: `JARVIS_DEV=1` currently bypasses
+route auth but does not restrict Uvicorn's bind address. The non-loopback rejection test remains a
+gap until it is implemented and run.
 - DNS rebinding protection via Host/Origin validation
 - Per-client token bucket rate limiting
 

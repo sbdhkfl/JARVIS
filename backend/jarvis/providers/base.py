@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -9,6 +10,7 @@ from ..capabilities import Capability
 
 Role = Literal["system", "user", "assistant", "tool"]
 EndpointKind = Literal["local", "remote", "custom"]
+_PROVIDER_ERROR_CODES = frozenset({"provider_unavailable", "timed_out"})
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,15 @@ class ChatResponse:
     usage: dict[str, int] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class ChatStreamEvent:
+    """One streamed delta. The final event has an empty delta and the aggregated usage."""
+
+    delta: str = ""
+    usage: dict[str, int] = field(default_factory=dict)
+    model: str | None = None
+
+
 class ProviderError(RuntimeError):
     """A provider call failed.
 
@@ -63,9 +74,13 @@ class ProviderError(RuntimeError):
         upstream_status: int | None = None,
     ) -> None:
         super().__init__(message)
-        self.code = code
-        self.retryable = retryable
-        self.upstream_status = upstream_status
+        self.code = code if isinstance(code, str) and code in _PROVIDER_ERROR_CODES else "provider_unavailable"
+        self.retryable = retryable if isinstance(retryable, bool) else False
+        self.upstream_status = (
+            upstream_status
+            if isinstance(upstream_status, int) and 100 <= upstream_status <= 599
+            else None
+        )
 
 
 @runtime_checkable
@@ -82,3 +97,6 @@ class Provider(Protocol):
         """Per-model capability records with evidence."""
 
     async def chat(self, request: ChatRequest) -> ChatResponse: ...
+
+    def stream_chat(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
+        """Yield deltas. Called only for models whose `streaming` capability is `true`."""

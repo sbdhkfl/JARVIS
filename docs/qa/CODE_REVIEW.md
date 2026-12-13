@@ -4,11 +4,17 @@
 **Date:** 2026-12-12  
 **Reviewer:** JARVIS QA Team (DeepSeek Harness / NVIDIA API)
 
+> **Historical snapshot.** The 47-test result and qualitative assessment below describe the original
+> Phase 0 review only; they are not current verification. See root `TEST_REPORT.md` and
+> `docs/architecture/implementation-review.md` for current measured evidence and open concerns.
+
 ---
 
-## Executive Summary
+## Executive Summary — Historical Assessment
 
-Phase 0 backend implementation reviewed. **All 47 tests pass.** Code quality is high with clean architecture, proper error handling, good security practices, and comprehensive test coverage. Minor suggestions documented below.
+Phase 0 backend implementation was reviewed. **The original 47 tests passed at that time.** The
+code and verification scope have since changed; the old quality assessment is not carried forward
+as current approval. Minor suggestions documented below remain historical review notes.
 
 ---
 

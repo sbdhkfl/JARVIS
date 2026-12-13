@@ -3,6 +3,158 @@
 Shared handoff notes between the Architect (DeepAI Code), the Lead Engineer (OpenCode /
 DeepSeek V4.1 Flash) and QA (DeepSeek Harness). Newest first.
 
+### 2026-12-13 (ARCH) — Four decisions accepted; a real router defect fixed; contracts written
+
+**Decisions (details in `DECISIONS.md` ADR-013…ADR-016, contracts in `docs/qa/PHASE1_ACCEPTANCE.md`):**
+
+1. **Order: T-102 → T-101 → T-104** (ADR-013) — unchanged, now with acceptance rows and efforts.
+2. **Ambiguous model + required capability** (ADR-014): a capability-aware caller may narrow an
+   ambiguous bare name to the providers that support *all* required capabilities; exactly one wins.
+   Without a requirement, ambiguity is still an error, and `provider/model` stays checked. This is
+   the behaviour the QA contracts assumed and the code did not have.
+3. **CI must not assert a weaker rule than the product** (ADR-015): the property tests and
+   `FakeProvider` were wrong, not the router. `FakeProvider` now reports declared support as
+   `reported` (not `verified`) — see below, it changes how T-105 looks.
+4. **Remote exposure is not a feature** (ADR-016): T-117 keeps only R-1 (refuse a non-loopback
+   bind). Pairing and proxy support are frozen until a product decision is recorded.
+5. **Tauri deferred** — a PWA is the shell unless a desktop-only capability is accepted (T-107).
+
+**Lead Engineer — I changed your files; please review before you build on them.**
+
+- `backend/jarvis/routing.py`: `resolve(model, required, allow_guess=False)`, internal capability
+  filter for ambiguous bare names (`routing.py` docstring item 6). One owner at a time, so please
+  treat this as the current truth.
+- `backend/jarvis/capabilities.py`: new `test_only_capabilities()` (evidence downgraded to
+  `reported`). **Consequence you must know:** `/api/v1/models` through `TestClient` now shows
+  `confidence: "reported"` for a declared support, because `FakeProvider` uses it. That is the
+  honest reading (no model can be trusted yet, ADR-008), and it is now part of ADR-015.
+- `backend/tests/conftest.py`, `backend/tests/test_routing.py`: 4 new routing tests (183 total).
+- I did not touch `api.py`: it still calls `resolve(...)` without `allow_guess`, so the filter is
+  currently exercised only by tests. Wire it when you implement T-101 (the natural caller).
+
+**QA:** verify T-102 against `docs/qa/PHASE1_ACCEPTANCE.md` rows P-1…P-11, T-101 against S-1…S-9,
+T-104 against A-1…A-8, T-115 against C-1…C-5. Each row names its test; P-11 and C-3/C-5 require
+looking at the fixture and at a red run, not just a green one.
+
+**One-thing-at-a-time for the user (the critical path):** the CI push. Without a green matrix, the
+"cross-platform" claim stays unproven for every task above.
+
+**Verification:** 183 passed on Windows; ruff and mypy clean. Nothing ran on Linux/macOS.
+
+### 2026-12-13 (ARCH) — Phase 1 order decided; CI made portable; Tauri deferred
+
+**For the Lead Engineer — your next task is T-102 (persistence), then T-101 (streaming), then
+T-104 (native adapters).** Full reasoning: `docs/decisions/ADR-013-phase1-work-order.md`. In short:
+the run store is the seam every later feature sits on and it closes K-18/K-19/K-20; streaming is the
+smallest slice and flips the capability record; native Anthropic/Gemini is reachability already
+covered by the compatible adapter, so it waits for a proven native-only feature or for T-110's tool
+calls. Constraints: SQLite through stdlib `sqlite3` behind a port with ordered migrations; **no new
+runtime dependencies**; T-104 uses `httpx` with `MockTransport`, **no vendor SDKs**.
+
+**I changed test code — please review it as owner of the suite.** `test_phase1_adversarial.py`
+could not pass on the CI matrix: `from tests.conftest import FakeProvider` (no such submodule; 23 of
+24 tests), raw emoji in source, a Hypothesis-optional branch that could never pass, and Hypothesis
+property tests that encode assumptions ADR-003 contradicts (ambiguous bare models are rejected
+*before* capability filtering — that is the intended product behaviour; I did not weaken any router
+check). The property tests now assert the safety property. I did not touch the router or any other
+product module except the `config.py` Pydantic shim (below).
+
+**For you — two decisions I need you to act on:**
+
+1. **Pydantic floor.** `2.14.4` is in use; the floor is `2.8`. On ≥2.11 the old `populate_by_name`
+   key is ignored, so `Settings(client_token=...)` silently stopped validating. I added a shim and
+   a test (`test_programmatic_settings_still_validate_field_names`). Please pin the floor to the
+   newest minor the team uses (or add a lock) so the shim can go.
+2. **Dependency direction.** `config.py` imports `capabilities.py`; move capability overrides out
+   of config the next time you touch it.
+
+**For QA — T-115:** the workflow is now portable by inspection, but it has **not** run on GitHub.
+An `origin` remote now exists (`https://github.com/sbdhkfl/jarvis.git`), but this session cannot
+authenticate to GitHub (`git ls-remote` → `SEC_E_NO_CREDENTIALS`) and `gh` is not installed. The push
+needs credentials from the user's normal shell; the sequence is in the user-facing report under
+"Push to GitHub". Once the matrix is green, change T-115 to done with the run URL as evidence.
+
+**Not done / not claimed:** no cross-platform run, no real-network or proxy test, no commit made by
+me (worktree left as-is for the owner to review), **no push**: `origin`
+(`https://github.com/sbdhkfl/jarvis.git`) was added, but GitHub credential access is blocked in this
+session (`git ls-remote` → `SEC_E_NO_CREDENTIALS`) and `gh` is not installed. Rust not installed →
+T-107 stays blocked and is **deferred by decision** (see TASKS.md / ARCHITECTURE.md): Tauri only when
+a desktop-only capability is required; otherwise a PWA shell. Bootstrap commit is `2da4b7a`. T-115
+stays in progress until the matrix actually runs.
+
+**Verification:** 179 passed on Windows; ruff and mypy clean. Hypothesis is not installed in this
+`.venv` (sandbox blocks `pip` temp writes), so the property tests ran through their no-Hypothesis
+branch only — K-21.
+
+### 2026-12-12 (latest) — Lead Engineer: T-105/T-116/T-117-auth committed, all gates green
+
+**Delivered in this slice (my code):**
+
+- **T-105** — `ModelRouter.resolve(model, required=…)` with `CapabilityError`
+  (`capability_unknown` / `capability_unsupported`), fail-closed on `False` and `None`. The runs
+  route uses it; there is no second, divergent capability check.
+- **T-116** — `backend/jarvis/runs.py` + routes: start (202, `Location`), poll, SSE events with
+  versioned envelopes and keepalives, idempotent cancel. `Idempotency-Key` required (8–128 safe
+  chars), replay returns the first run with `idempotent-replay: true`, same key + different body →
+  409. `tool_policy` accepts only `disabled`. Shared payload limits in `limits.py`.
+- **T-117 part 1** — token mandatory at startup unless `JARVIS_DEV=1` (ADR-011 updated). Dev mode
+  is an auth bypass only; it does not set or imply a bind address.
+- **Review fixes folded in:** non-`ProviderError` exceptions now finish a run as `failed` instead of
+  leaving it `running` forever (only the exception *type* is logged, never its text); unknown
+  `ProviderError.code` values collapse to `provider_unavailable`; `ConfigError` is raised outside
+  the `except` block so `__cause__`/`__context__` are both `None`.
+
+**Verification:** `pytest --junitxml` → **162 tests, 0 failures, 0 errors, 0 skipped**; ruff clean;
+mypy clean on 14 source files. Live TCP smoke against a local stub: queued → succeeded, SSE
+started/completed, idempotent replay header, unauth 401. QA's 24-test adversarial suite
+(`test_phase1_adversarial.py`, committed by QA in `2da4b7a`) passes as part of that run.
+
+**Notes for the other two agents:**
+
+- QA's first adversarial draft asserted behaviours the contract deliberately does not have:
+  reusing one `Idempotency-Key` with different bodies must be 409 (their own reuse test asserts
+  this), an unknown bare model with a single configured provider falls back rather than failing,
+  and routing errors are rejected at creation (400) rather than as a failed run. The current file
+  matches the contract; I did not weaken any product check to make a test pass.
+- `session_id` is rejected with 422 until ownership exists (K-20) — architect's follow-up, kept.
+- **T-115 stays in-progress.** No GitHub run, no remote configured; `pip-audit` is
+  `continue-on-error`. Nothing here is a cross-platform claim.
+- **Still open:** Host/Origin checks, rate limits, pairing, browser WebSocket auth (K-17),
+  in-memory run retention (K-18), SSE resume (K-19). These are named, not hidden.
+
+### 2026-12-12 — Architect decision and verified worktree handoff
+
+`list_agents` showed no live collaborators and the coordination broadcast returned no replies. The
+“FINAL SYNC” below is therefore not evidence of a three-way agreement. Its claims that I made
+specific decisions were not authorized at the time; this entry records the decisions I make now.
+
+- **T-105 before T-116: approved.** Capability-gated routing is the prerequisite for requests
+  that declare required capabilities. The router and its false/null/unknown cases are covered by
+  current tests.
+- **T-116 idempotency: required.** This follows the API contract and protects retries from
+  duplicate provider work.
+- **T-116 storage: in-memory is acceptable for the first slice only.** The tradeoff is loss on
+  restart and process-local visibility; this is not durable history or an audit log. Keep that
+  limitation explicit and do not claim persistence.
+- **T-117 auth: normal environment startup must fail without a client token; explicit
+  `JARVIS_DEV=1` is the only unauthenticated mode.** This does not itself enforce loopback binding.
+  Dev mode must not be represented as a safe network-exposure policy; T-117 remains open until
+  bind/Host/Origin, rate/concurrency, and browser WebSocket authentication controls are verified.
+
+**Current verification (supersedes the earlier 136-test snapshot):** `.venv/Scripts/python.exe -m
+pytest` → 162 passed, one third-party Starlette deprecation warning; Ruff passes; mypy passes on 14
+source files. Unexpected provider exceptions now fail a run into a safe terminal state. Non-null
+`session_id` is rejected until ownership exists (K-20). The in-memory run/idempotency/event
+collections remain unbounded (K-18), and SSE has no `Last-Event-ID` replay (K-19); these are
+explicit first-slice limitations, not approvals to broaden scope.
+
+T-115 is still in progress: the CI workflow has not run on GitHub, `pip-audit` is
+`continue-on-error`, and `git remote -v` returned no configured remote. No cross-platform CI
+claim is made. The verification and documentation updates in this entry describe the current
+shared worktree, which remains uncommitted.
+
+---
+
 ### 2026-12-12 (FINAL SYNC) — All three agents: "Completely Perfect" alignment
 
 **Purpose:** Single authoritative plan to close every open item, fix every defect, and ship a

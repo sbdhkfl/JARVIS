@@ -2,15 +2,22 @@
 
 Resolution order for a requested model string:
 1. ``provider/model`` -> that provider, no guessing.
-2. bare ``model`` advertised by a configured provider -> that provider
-   (first in config order if several advertise it).
-3. bare ``model`` not advertised anywhere: only allowed when exactly one provider is
+2. bare ``model`` advertised by exactly one configured provider -> that provider.
+3. bare ``model`` advertised by several providers -> RouterError (ambiguous; no config order).
+4. bare ``model`` not advertised anywhere: only allowed when exactly one provider is
    configured (it cannot be sent to the wrong vendor); otherwise RouterError.
-4. no model given -> ``JARVIS_DEFAULT_MODEL``, resolved as above.
+5. no model given -> ``JARVIS_DEFAULT_MODEL``, resolved as above.
+6. bare ``model`` advertised by several providers, ``allow_guess=True`` -> the providers that can
+   serve every ``required`` capability (consulted only when a caller needs a capability). Never a
+   provider lacking one, never config order.
+7. ``required`` capabilities are checked last and fail closed (T-105).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+
+from .capabilities import Capability
 from .config import Settings
 from .providers.base import Provider
 from .providers.registry import ProviderRegistry, UnknownProvider
@@ -20,12 +27,45 @@ class RouterError(ValueError):
     """The requested model cannot be mapped to a configured provider."""
 
 
+class CapabilityError(RouterError):
+    """A required capability is unsupported (or not verifiable) for the selected model."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _supports_all(capabilities: Mapping[str, Capability], required: Sequence[str]) -> bool:
+    # An unknown capability name must not filter here: resolve() reports it as capability_unknown.
+    return all(
+        capabilities[name].supported is True for name in required if name in capabilities
+    )
+
+
 class ModelRouter:
     def __init__(self, registry: ProviderRegistry, settings: Settings) -> None:
         self._registry = registry
         self._default_model = settings.default_model
 
-    def resolve(self, model: str | None = None) -> tuple[Provider, str]:
+    def resolve(
+        self, model: str | None = None, required: Sequence[str] = (), allow_guess: bool = False
+    ) -> tuple[Provider, str]:
+        provider, model_id = self._resolve(model, required if allow_guess else ())
+        capabilities = provider.capabilities(model_id) if required else {}
+        for name in required:
+            record = capabilities.get(name)
+            if record is None:
+                raise CapabilityError("capability_unknown", f"unknown capability: {name!r}")
+            if record.supported is not True:
+                state = "not supported" if record.supported is False else "not verifiable"
+                raise CapabilityError(
+                    "capability_unsupported",
+                    f"model {model_id!r} on provider {provider.name!r}: "
+                    f"capability {name!r} is {state}",
+                )
+        return provider, model_id
+
+    def _resolve(self, model: str | None, required: Sequence[str] = ()) -> tuple[Provider, str]:
         if len(self._registry) == 0:
             raise RouterError("no model providers are configured")
 
@@ -46,6 +86,13 @@ class ModelRouter:
         if len(matches) == 1:
             return matches[0], requested
         if len(matches) > 1:
+            # A caller that needs a capability may narrow an ambiguous name to the capable
+            # providers (ADR-003 exception); resolve() still fails closed if that is not exactly one.
+            eligible = [
+                p for p in matches if not required or _supports_all(p.capabilities(requested), required)
+            ]
+            if len(eligible) == 1:
+                return eligible[0], requested
             names = ", ".join(sorted(p.name for p in matches))
             raise RouterError(
                 f"model {requested!r} is advertised by several providers ({names}); "

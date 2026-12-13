@@ -1,6 +1,6 @@
 # Logical Data Model and Persistence Requirements
 
-**Status:** Logical schema only. Persistence engine and migration technology remain undecided; do not infer SQLite or another database choice from this specification.
+**Status:** Target logical schema only. Persistence engine and migration technology remain undecided; do not infer SQLite or another database choice from this specification. The current backend does not implement these entities as durable records; run state is in-memory, and non-null `session_id` is rejected until owner identity and authorization exist.
 
 ## Storage principles
 

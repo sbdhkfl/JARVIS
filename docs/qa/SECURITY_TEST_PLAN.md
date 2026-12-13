@@ -4,11 +4,17 @@
 **Date:** 2026-12-12  
 **Author:** JARVIS QA Team (DeepSeek Harness / NVIDIA API)
 
+> **Proposed security acceptance plan, not execution evidence.** The listed cases are not all
+> implemented or verified. Current test results and residual risks are recorded in root
+> `TEST_REPORT.md`, `SECURITY_REVIEW.md`, `KNOWN_ISSUES.md`, and `TASKS.md`.
+
 ---
 
 ## Scope
 
-Security test cases for Phase 1 tasks (T-105, T-116, T-117, T-101, T-102, T-104) that must pass before release.
+Proposed security test cases for Phase 1 tasks (T-105, T-116, T-117, T-101, T-102, T-104). They
+are release gates only when reflected in the current task's approved acceptance criteria and
+verified in the current test report.
 
 ---
 

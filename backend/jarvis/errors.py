@@ -126,13 +126,19 @@ async def http_error_handler(request: Request, exc: StarletteHTTPException) -> R
 
 
 
+_PROVIDER_FAILURE_CODES = frozenset(
+    {"provider_unavailable", "timed_out", "rate_limited", "cancelled", "capability_unsupported"}
+)
+
+
 def provider_failure_message(provider_id: str, exc: ProviderError) -> str:
     """Client-safe failure text built only from structured fields.
 
-    Adapter free text is deliberately ignored so an adapter that violates its own
-    safe-message contract cannot leak anything through the legacy `/chat` detail.
+    Adapter free text and an unrecognized code are deliberately discarded so an adapter that
+    violates its own contract cannot leak anything through the legacy `/chat` detail.
     """
-    message = f"{provider_id}: provider request failed ({exc.code})"
+    code = exc.code if exc.code in _PROVIDER_FAILURE_CODES else "provider_unavailable"
+    message = f"{provider_id}: provider request failed ({code})"
     if exc.upstream_status is not None:
         message += f", upstream status {exc.upstream_status}"
     return message

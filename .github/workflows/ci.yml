@@ -63,7 +63,8 @@ jobs:
       - name: Run tests
         env:
           JARVIS_DEV: "1"
-        run: pytest --tb=short --junitxml=test-results.xml
+        # Bytecode writing is unnecessary here and trips on macOS' sandbox protections.
+        run: python -m pytest -p no:cacheprovider --tb=short --junitxml=test-results.xml
 
       - name: Upload test results
         if: always()
@@ -97,11 +98,11 @@ jobs:
           pip install -e ".[dev]"
           pip install pip-audit
 
+      # Enforced (no continue-on-error). Skipping the editable project also skips its [dev]
+      # tools (ruff, mypy, pytest), so the gate audits the runtime tree users run: fastapi,
+      # uvicorn, httpx, pydantic. The JSON report artifact keeps the full output for triage.
       - name: Run pip-audit (dependency vulnerabilities)
-        env:
-          JARVIS_DEV: "1"
-        run: pip-audit --format=json --output=pip-audit-report.json
-        continue-on-error: true
+        run: python -m pip_audit --desc --skip-editable --format=json --output=pip-audit-report.json
 
       - name: Upload pip-audit report
         if: always()

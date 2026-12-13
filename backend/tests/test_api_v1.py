@@ -67,8 +67,11 @@ def test_v1_models_lists_capabilities_with_evidence(app) -> None:
     assert body[0]["provider_id"] == "fake"
     assert body[0]["model_id"] == "fake-1"
     streaming = body[0]["capabilities"]["streaming"]
-    assert streaming["supported"] is False
+    assert streaming["supported"] is True
     assert streaming["evidence"]["source"] == "adapter_static"
+    # Implemented by our adapter, never presented as verified against a real vendor.
+    assert streaming["evidence"]["confidence"] == "reported"
+    assert body[0]["capabilities"]["vision"]["supported"] is False
 
 
 def test_v1_models_filters_by_provider() -> None:

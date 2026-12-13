@@ -72,7 +72,7 @@ POST /chat
 | Agents & tools | Agent/tool modules (layout TBD) | Registry, typed schemas, independent permission checks, approvals and sandbox adapters |
 | Perception | Platform/media adapters (layout TBD) | STT/TTS, camera/screen capture only with explicit consent and capability checks |
 | Client | Cross-platform client (framework TBD) | Web/desktop UI consumes the same versioned API; evaluate accessibility and local API trust |
-| Desktop shell | Packaging/platform adapter (technology TBD) | Tauri is a candidate task, not a settled choice; platform toolchain and security review required |
+| Desktop shell | Packaging/platform adapter (technology TBD) | Tauri is a candidate task, not a settled choice; platform toolchain and security review required. Architect (2026-12-13): not needed yet — Tauri only for desktop-only capabilities (OS keychain, no attachable browser debug port, signed updates, tray/autostart, screen-capture consent); otherwise a PWA is the shell. See T-107 / B-002 |
 
 Each of these is a separate phase with its own tests, per
 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).

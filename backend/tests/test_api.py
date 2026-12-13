@@ -109,12 +109,21 @@ def test_websocket_receives_chat_event(app) -> None:
 def test_provider_failure_event_carries_only_sanitized_fields() -> None:
     app = create_app(
         settings=Settings(),
-        providers=[FakeProvider(error="upstream exploded sk-live-SENTINEL")],
+        providers=[
+            FakeProvider(
+                error="upstream exploded sk-live-SENTINEL",
+                error_code="sk-live-CODE-SENTINEL",
+            )
+        ],
     )
     with TestClient(app) as client, client.websocket_connect("/ws/events") as ws:
-        assert client.post("/chat", json=chat_body()).status_code == 502
+        response = client.post("/chat", json=chat_body())
+        assert response.status_code == 502
         event = ws.receive_json()
 
+    assert "sk-live-CODE-SENTINEL" not in response.text
     assert event["type"] == "chat.failed"
     assert set(event["payload"]) == {"provider", "model", "code", "retryable", "upstream_status"}
+    assert event["payload"]["code"] == "provider_unavailable"
     assert "sk-live-SENTINEL" not in str(event)
+    assert "sk-live-CODE-SENTINEL" not in str(event)

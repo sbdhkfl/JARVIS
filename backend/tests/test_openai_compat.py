@@ -173,16 +173,22 @@ def test_descriptor_never_contains_credentials() -> None:
 
 def test_capabilities_default_to_adapter_limits() -> None:
     provider = OpenAICompatibleProvider("p", "http://localhost/v1", models=("m",))
-    assert provider.capabilities("m")["streaming"].supported is False
-    assert provider.capabilities("m")["streaming"].evidence.source == "adapter_static"
+    capabilities = provider.capabilities("m")
+    # Streaming is implemented by the adapter: supported, yet reported rather than verified.
+    assert capabilities["streaming"].supported is True
+    assert capabilities["streaming"].evidence.source == "adapter_static"
+    assert capabilities["streaming"].evidence.confidence == "reported"
+    # Everything not implemented by the adapter stays false — reported, not vendor-verified.
+    assert capabilities["vision"].supported is False
+    assert capabilities["vision"].evidence.confidence == "reported"
 
 
 def test_capability_override_is_marked_user_override() -> None:
     provider = OpenAICompatibleProvider(
-        "p", "http://localhost/v1", models=("m",), capability_overrides={"m": {"streaming": True}}
+        "p", "http://localhost/v1", models=("m",), capability_overrides={"m": {"streaming": False}}
     )
     capability = provider.capabilities("m")["streaming"]
-    assert capability.supported is True
+    assert capability.supported is False
     assert capability.evidence.source == "user_override"
 
 def test_adapter_rejects_credentials_in_base_url() -> None:

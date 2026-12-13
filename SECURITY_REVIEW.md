@@ -1,14 +1,16 @@
 # Security review
 
-Scope: Phase 0 backend plus T-009/T-112/T-113/T-114, reviewed 2026-12-12 by the Lead Engineer.
-This is a first-party review; the independent review lives in
+Scope: Phase 0 backend plus T-009/T-103/T-105/T-112/T-113/T-114/T-116/T-117/T-118, reviewed
+2026-12-12 by the Lead Engineer. T-117 controls were exercised in the current local test suite;
+OS-level bind enforcement, proxy deployment and remote pairing remain unverified/open. This is a
+first-party review; the independent review lives in
 `docs/architecture/implementation-review.md` and `docs/qa/`.
 
 ## Controls in place
 
 | Control | Where | Detail |
 | --- | --- | --- |
-| Optional bearer auth | `api.py`, `config.py` | `JARVIS_CLIENT_TOKEN` (≥32 chars) required on `/chat`, `/providers`, `/api/v1/providers`, `/api/v1/models`, `/ws/events` (close 4401); constant-time compare; health endpoints stay open |
+| Mandatory bearer auth | `api.py`, `config.py` | `JARVIS_CLIENT_TOKEN` (≥32 chars) is required through normal environment startup unless `JARVIS_DEV=1`; enforced on privileged routes and native WebSocket clients with constant-time compare; health stays open; token never echoed or logged. `JARVIS_DEV=1` bypasses bearer auth, but middleware still rejects non-loopback peers. |
 | No hardcoded credentials | whole repo | Keys come only from `JARVIS_PROVIDERS` at runtime |
 | No credential in URLs | `urls.py` | userinfo, query, fragment, invalid port rejected at config *and* adapter boundaries |
 | Secrets out of descriptors | `providers/*`, `/api/v1/providers` | hostname+port only; no path, userinfo or key |
@@ -19,7 +21,10 @@ This is a first-party review; the independent review lives in
 | Correlation ids | `api.py` | client value accepted only if `[A-Za-z0-9._-]{1,128}`, else regenerated; echoed to the client |
 | Input validation | `config.py`, `api.py` | Pydantic `extra="forbid"`; ≤200 messages; ≤100k chars per message; ≤400k chars total; temperature 0–2; positive `max_tokens`; model id ≤200 chars |
 | Request timeouts | `config.py`, `openai_compat.py` | default 60 s; timeout/transport failures become sanitized 502s, never hangs |
-| No silent model misrouting | `routing.py` | ambiguous bare models rejected; prompts cannot be sent to the wrong vendor by config order |
+| No silent model misrouting | `routing.py` | ambiguous bare models rejected; prompts cannot be sent to the wrong vendor by config order; required capabilities fail closed |
+| Run API controls | `api.py`, `runs.py` | `Idempotency-Key` is mandatory and validated (8–128 safe chars); same key + different body → `409`; runs are capability-gated before any provider call; cancel is idempotent; non-null `session_id` is rejected until ownership exists. Shared-token auth is not per-client or per-session isolation; state remains in-memory and unbounded. |
+| Local request boundary | `security.py`, `api.py` | HTTP and WebSocket requests require a loopback peer and local matching Host/Origin; per-peer token-bucket rate and concurrency limits are bounded/configurable; browser WebSocket auth uses a bearer-protected 30-second one-use ticket. This does not enforce the listening socket's bind address or provide remote pairing. |
+| Client cannot grant itself tools | `api.py` | `tool_policy` accepts only `"disabled"`; a request cannot enable tools ahead of the permission-gated registry (T-110) |
 
 Adversarial tests already in the suite: sentinel secret inside an upstream 401 body
 (`test_http_error_becomes_provider_error`, `test_provider_failure_event_carries_only_sanitized_fields`),
@@ -36,19 +41,29 @@ Do not regress this by formatting `exc` directly or chaining the `ValidationErro
 
 ## Gaps that must close before any non-localhost use
 
-1. **Auth is opt-in.** Bearer token support exists, but with `JARVIS_CLIENT_TOKEN` unset every
-   privileged route is open on loopback. A pairing flow that makes authorization mandatory is
-   T-117; until then, treat any local process as able to spend the user's credits.
-2. **No Host/Origin validation.** A local browser page can reach the loopback service; needs
-   origin checks plus a per-install client token before a browser UI ships.
-3. **No rate limiting or concurrency bound.** Payload size is limited; request rate is not.
-4. **WebSocket auth is token-or-open.** `/ws/events` requires the token when configured and is
-   otherwise open to local clients.
-5. **No CORS policy.** Default (no cross-origin headers) is safe but must be set deliberately
+1. **No OS-level bind enforcement or remote pairing.** The app refuses non-loopback peers, but a
+   Uvicorn socket may still listen on `0.0.0.0`; do not expose it directly or through a proxy.
+   Remote access requires an explicit, reviewed pairing flow and bind enforcement before T-117
+   can close.
+2. **Local controls are not a multi-user boundary.** Host/Origin checks and per-peer limits reduce
+   browser abuse and local resource exhaustion; shared bearer tokens do not establish user or
+   session ownership. Keep non-null `session_id` rejected.
+3. **WebSocket tickets are local-only credentials.** They expire after 30 seconds and are one-use,
+   but browser clients still need a token-protected ticket request. Tickets are process-local and
+   do not support remote pairing or multiple authenticated principals.
+4. **No CORS policy.** Default (no cross-origin headers) is safe but must be set deliberately
    when the dashboard runs from another origin.
-6. **No TLS.** Plain HTTP; TLS termination is expected from a local proxy until pairing exists.
-7. **Event contents will need scoping.** Once events carry message deltas, a multi-client setup
+5. **No TLS.** Plain HTTP. Proxy deployment has not been reviewed; any local proxy must itself
+   remain bound to loopback and must not forward non-loopback clients.
+6. **Event contents will need scoping.** Once events carry message deltas, a multi-client setup
    needs per-session scoping.
+7. **Run retention is unbounded and in-memory.** Prompts and completions live in process memory
+   until restart; there is no retention policy yet (K-18). SSE cannot resume from `Last-Event-ID`
+   (K-19).
+8. **No session ownership or per-client run isolation.** A non-null `session_id` now fails closed
+   with 422, but all clients that possess the shared bearer token are authorized against the same
+   run store. Do not treat run IDs as access control; design owner identity and per-run checks
+   before adding multi-user/session support (K-20).
 
 ## Not yet applicable
 

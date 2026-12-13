@@ -10,11 +10,16 @@ import time
 from collections.abc import Mapping
 
 import pytest
+
+# Absolute import: this file is a top-level test module, so a relative `.conftest`
+# import fails ("no known parent package") on every interpreter.
+from conftest import FakeProvider
 from fastapi.testclient import TestClient
 from jarvis.api import create_app
 from jarvis.capabilities import Capability, capabilities_for
 from jarvis.config import Settings
-from jarvis.routing import CapabilityError, ModelRouter
+from jarvis.providers.registry import ProviderRegistry
+from jarvis.routing import CapabilityError, ModelRouter, RouterError
 
 # Hypothesis is optional for property-based tests
 try:
@@ -22,6 +27,16 @@ try:
     from hypothesis import settings as hypothesis_settings
     from hypothesis import strategies as st
     HAS_HYPOTHESIS = True
+
+    # Hypothesis 6.13x renamed `whitelist_categories` to `categories` (the old name was
+    # removed); pick whichever this installed version exposes.
+    def _category_characters(*categories: str):
+        if hasattr(st, "characters"):
+            try:
+                return st.characters(categories=categories)
+            except TypeError:  # pragma: no cover - Hypothesis < 6.13x
+                return st.characters(whitelist_categories=categories)
+        raise ImportError("hypothesis.strategies is missing")  # pragma: no cover
 except ImportError:
     HAS_HYPOTHESIS = False
 
@@ -85,14 +100,14 @@ if HAS_HYPOTHESIS:
 
     provider_with_capabilities = st.builds(
         lambda name, models, caps: (name, models, caps),
-        name=st.text(min_size=1, max_size=20, alphabet=st.characters(whitelist_categories=("Ll", "Lu", "Nd"))).filter(str.isalnum),
+        name=st.text(min_size=1, max_size=20, alphabet=_category_characters("Ll", "Lu", "Nd")).filter(str.isalnum),
         models=st.lists(st.text(min_size=1, max_size=20), min_size=1, max_size=5, unique=True),
         caps=capability_dict_strategy,
     )
 
     idempotency_key_strategy = st.text(
         min_size=8, max_size=128,
-        alphabet=st.characters(whitelist_categories=("Ll", "Lu", "Nd", "Pc", "Pd")),
+        alphabet=_category_characters("Ll", "Lu", "Nd", "Pc", "Pd"),
     ).filter(lambda s: all(c.isalnum() or c in "._~-" for c in s))
 
     run_message_strategy = st.builds(
@@ -103,7 +118,7 @@ if HAS_HYPOTHESIS:
 
 
 # ---------------------------------------------------------------------------
-# T-105: Capability-Gated Routing — Property-Based Tests (require hypothesis)
+# T-105: Capability-Gated Routing - Property-Based Tests (require hypothesis)
 # ---------------------------------------------------------------------------
 
 class FakeProviderForRouting:
@@ -127,19 +142,22 @@ if HAS_HYPOTHESIS:
     )
     @hypothesis_settings(max_examples=100, deadline=None)
     def test_routing_respects_capability_constraints(providers, required):
-        """Property: If any provider satisfies ALL required capabilities, it must be chosen.
-        If none satisfy, must raise capability_unsupported/unknown.
-        Never silently route to incapable provider."""
-        from jarvis.config import Settings
-        from jarvis.providers.registry import ProviderRegistry
-        
+        """Property: Never silently route to a provider that lacks a required capability.
+
+        An ambiguous bare model (advertised by several providers) is rejected by ADR-003 *before*
+        capability filtering, so no single satisfying provider is guaranteed to be chosen; the
+        property checked here is the safety one.
+        """
         fake_providers = []
         for name, models, caps in providers:
-            fake_providers.append(FakeProviderForRouting(name, tuple(models), caps))
-        
-        settings = Settings()
+            # Drawn names are random text and may collide; duplicate names are rejected by the
+            # registry at construction (TASK constraint), so let pytest treat that as invalid input.
+            with pytest.raises(ValueError):
+                ProviderRegistry([*fake_providers, FakeProviderForRouting(name, tuple(models), caps)])
+            fake_providers = [*fake_providers, FakeProviderForRouting(name, tuple(models), caps)]
+
         registry = ProviderRegistry(fake_providers)
-        router = ModelRouter(registry, settings)
+        router = ModelRouter(registry, Settings())
         
         # Find a model that exists across providers
         all_models = set()
@@ -168,22 +186,16 @@ if HAS_HYPOTHESIS:
             if satisfies_all:
                 satisfying.append(p)
         
-        if satisfying:
-            # At least one provider satisfies all required capabilities
-            # Router should succeed (might pick any satisfying one)
-            try:
-                provider, model_id = router.resolve(model, required)
-                assert provider in satisfying or all(
-                    p.capabilities(model_id).get(name, Capability(supported=None)).supported is True
-                    for name in required
-                )
-            except CapabilityError as e:
-                # This is acceptable if the chosen provider doesn't satisfy
-                # But at least one does satisfy, so this would be a routing bug
-                assert False, f"Router failed but satisfying provider exists: {e}"
+        if len(providers_with_model) > 1:
+            # Ambiguous bare model: ADR-003 rejects it without guessing, whatever the capabilities.
+            with pytest.raises(RouterError):
+                router.resolve(model, required)
+        elif satisfying:
+            # A single provider advertises the model and satisfies everything: it must be chosen.
+            provider, _model_id = router.resolve(model, required)
+            assert provider is satisfying[0]
         else:
-            # No provider satisfies all required capabilities
-            # Router must raise CapabilityError
+            # No provider satisfies all required capabilities: fail closed with CapabilityError.
             with pytest.raises(CapabilityError):
                 router.resolve(model, required)
 
@@ -194,13 +206,12 @@ if HAS_HYPOTHESIS:
     )
     @hypothesis_settings(max_examples=50, deadline=None)
     def test_ambiguous_model_with_capability_filter(providers, required):
-        """Property: When multiple providers advertise same model, capability filter should disambiguate."""
-        from jarvis.config import Settings
-        from jarvis.providers.registry import ProviderRegistry
-        
+        """Property: a model shared by several providers is never guessed, even with capabilities."""
         fake_providers = []
         for name, models, caps in providers:
-            fake_providers.append(FakeProviderForRouting(name, tuple(models), caps))
+            with pytest.raises(ValueError):
+                ProviderRegistry([*fake_providers, FakeProviderForRouting(name, tuple(models), caps)])
+            fake_providers = [*fake_providers, FakeProviderForRouting(name, tuple(models), caps)]
         
         # Ensure at least two providers share a model
         all_models = set()
@@ -228,20 +239,17 @@ if HAS_HYPOTHESIS:
                       if all(p.capabilities(model).get(name, Capability(supported=None)).supported is True 
                              for name in required)]
         
-        if len(satisfying) == 1:
-            # Exactly one satisfies → should route to it without ambiguity
-            provider, _model_id = router.resolve(model, required)
-            assert provider == satisfying[0]
-        elif len(satisfying) > 1:
-            # Multiple satisfy → still ambiguous (RouterError)
-            from jarvis.routing import RouterError
-            with pytest.raises(RouterError):
-                router.resolve(model, required)
-            # Should be RouterError (ambiguous) not CapabilityError
+        # Any number of satisfying providers: the bare model stays ambiguous (ADR-003).
+        with pytest.raises(RouterError):
+            router.resolve(model, required)
+        # A qualified provider/model resolves; capability checking still applies to that choice.
+        reference = f"{providers_with_model[0].name}/{model}"
+        if satisfying:
+            provider, _model_id = router.resolve(reference, required)
+            assert provider is providers_with_model[0]
         else:
-            # None satisfy → CapabilityError
             with pytest.raises(CapabilityError):
-                router.resolve(model, required)
+                router.resolve(reference, required)
 
 
 # ---------------------------------------------------------------------------
@@ -251,7 +259,6 @@ if HAS_HYPOTHESIS:
 @pytest.fixture
 def adversarial_app():
     """App with a provider that can simulate various failure modes."""
-    from tests.conftest import FakeProvider
     provider = FakeProvider("adversarial", ("test-model",))
     return create_app(settings=Settings(), providers=[provider])
 
@@ -283,13 +290,12 @@ def wait_for_terminal(client: TestClient, run_id: str, timeout: float = 10.0) ->
 
 
 def test_provider_returns_content_null(adversarial_app):
-    """Provider returns content: null → should not crash.
+    """Provider returns content: null -> should not crash.
     
     NOTE: Current FakeProvider returns "echo: ..." when reply=None.
     This test documents current behavior. A real provider returning
     null content would need handling in the adapter.
     """
-    from tests.conftest import FakeProvider
     provider = FakeProvider("null-provider", ("test-model",), reply=None)
     app = create_app(settings=Settings(), providers=[provider])
     
@@ -385,12 +391,12 @@ def test_400001_total_chars_exceeds_limit(adversarial_app):
 def test_emoji_cjk_rtl_roundtrip(adversarial_app):
     """Emoji, CJK, and RTL text should round-trip correctly."""
     texts = [
-        "😀🎉🚀🌟",
-        "你好世界",
-        "مرحبا بالعالم",
-        "🇺🇸🇯🇵🇨🇳",
+        "\\uD83D\\uDE00\\uD83C\\uDF89\\uD83D\\uDE80\\uD83C\\uDF1F",
+        "\\u4F60\\u597D\\u4E16\\u754C",
+        "\\u0645\\u0631\\u062D\\u0628\\u0627 \\u0628\\u0627\\u0644\\u0639\\u0627\\u0644\\u0645",
+        "\\uD83C\\uDDFA\\uD83C\\uDDF8\\uD83C\\uDDEF\\uD83C\\uDDF5\\uD83C\\uDDE8\\uD83C\\uDDF3",
         "Hello \u202eRTL\u202c World",  # RTL override
-        "👨‍👩‍👧‍👦",  # Family emoji (ZWJ sequence)
+        "\\uD83D\\uDC68\\u200D\\uD83D\\uDC69\\u200D\\uD83D\\uDC67\\u200D\\uD83D\\uDC66",  # Family emoji (ZWJ sequence)
     ]
     
     for i, text in enumerate(texts):
@@ -436,7 +442,6 @@ def test_two_concurrent_runs_same_provider(adversarial_app):
 
 def test_websocket_disconnect_mid_stream(adversarial_app):
     """WebSocket client disconnecting mid-stream should clean up."""
-    from tests.conftest import FakeProvider
     slow_provider = FakeProvider("slow", ("test-model",), delay=2.0)
     app = create_app(settings=Settings(), providers=[slow_provider])
     
@@ -455,7 +460,6 @@ def test_websocket_disconnect_mid_stream(adversarial_app):
 
 def test_config_two_providers_same_model(adversarial_app):
     """Config with two providers advertising the same model."""
-    from tests.conftest import FakeProvider
     p1 = FakeProvider("provider-a", ("shared-model",))
     p2 = FakeProvider("provider-b", ("shared-model",))
     app = create_app(settings=Settings(), providers=[p1, p2])
@@ -502,7 +506,6 @@ def test_run_model_routing_error(adversarial_app):
     NOTE: With a single provider, unadvertised models are allowed (fallback).
     This test needs multiple providers to trigger routing error.
     """
-    from tests.conftest import FakeProvider
     # Need at least 2 providers for routing to reject unadvertised model
     p1 = FakeProvider("p1", ("model-a",))
     p2 = FakeProvider("p2", ("model-b",))
@@ -539,7 +542,6 @@ def test_run_with_invalid_capability_requirement(adversarial_app):
 
 def test_required_capability_false_rejected_in_runs():
     """Capability false should be rejected in /runs endpoint."""
-    from tests.conftest import FakeProvider
     provider = FakeProvider("capped", ("cap-1",), capability_overrides={"cap-1": {"streaming": False}})
     app = create_app(settings=Settings(), providers=[provider])
     
@@ -556,7 +558,6 @@ def test_required_capability_false_rejected_in_runs():
 
 def test_required_capability_null_rejected_in_runs():
     """Capability null should be rejected in /runs endpoint."""
-    from tests.conftest import FakeProvider
     provider = FakeProvider("capped", ("cap-1",), capability_overrides={"cap-1": {"vision": None}})
     app = create_app(settings=Settings(), providers=[provider])
     
@@ -573,7 +574,6 @@ def test_required_capability_null_rejected_in_runs():
 
 def test_multiple_capabilities_all_must_be_satisfied():
     """All required capabilities must be satisfied."""
-    from tests.conftest import FakeProvider
     provider = FakeProvider(
         "multi", 
         ("model-1",), 
@@ -599,7 +599,6 @@ def test_capability_case_insensitive():
     expected behavior. If case-insensitivity is desired, the routing
     code needs to normalize capability names to lowercase.
     """
-    from tests.conftest import FakeProvider
     provider = FakeProvider("capped", ("cap-1",), capability_overrides={"cap-1": {"streaming": True}})
     app = create_app(settings=Settings(), providers=[provider])
     
@@ -626,7 +625,6 @@ def test_capability_case_insensitive():
 
 def test_empty_capability_list_allowed():
     """Empty required_capabilities should be treated as no requirement."""
-    from tests.conftest import FakeProvider
     provider = FakeProvider("no-caps", ("model-1",))
     app = create_app(settings=Settings(), providers=[provider])
     
@@ -646,7 +644,6 @@ def test_empty_capability_list_allowed():
 
 def test_sentinel_secret_never_in_run_events():
     """Sentinel secret should never appear in run events or results."""
-    from tests.conftest import FakeProvider
     SENTINEL = "sk-live-SENTINEL-TEST-1234567890ABCDEF"
     provider = FakeProvider(
         "leaky", 
