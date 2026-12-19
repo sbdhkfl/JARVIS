@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+import sys
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -26,6 +28,52 @@ from .urls import validate_base_url
 # backend/jarvis/config.py -> repository root
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
+
+def _is_writable_dir(path: Path) -> bool:
+    probe = path / f".jarvis-write-test-{os.getpid()}"
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe.write_bytes(b"")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def writable_state_dir(env: Mapping[str, str] | None = None) -> Path:
+    """Return a writable data directory for this launch.
+
+    Prefer per-user app-data, then the user's home, then the app folder. This keeps the
+    portable/onedir app working even when AppData or temp directories are restricted.
+    """
+    env = os.environ if env is None else env
+    explicit = (env.get("JARVIS_DATA_DIR") or "").strip()
+    if explicit:
+        return Path(explicit)
+    if not getattr(sys, "frozen", False):
+        return _PROJECT_ROOT / "data"
+    candidates: list[Path] = []
+    local_app_data = (env.get("LOCALAPPDATA") or "").strip()
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "JARVIS" / "data")
+    candidates.append(Path.home() / ".jarvis" / "data")
+    try:
+        candidates.append(Path(sys.executable).resolve().parent / "data")
+    except OSError:
+        pass
+    for candidate in candidates:
+        if _is_writable_dir(candidate):
+            return candidate
+    return candidates[0] if candidates else _PROJECT_ROOT / "data"
+
+
+def _default_database_file(env: Mapping[str, str]) -> Path:
+    return writable_state_dir(env) / "jarvis.db"
+
+
+def _default_providers_file(env: Mapping[str, str]) -> Path:
+    return writable_state_dir(env) / "providers.json"
+
 # Pydantic >= 2.11 renamed populate-by-field-name to validate_by_name. Embedded callers
 # (Settings(client_token=...)) must keep working on both; pytest skips unknown config keys
 # with a warning, so the wrong name would otherwise turn off token validation silently.
@@ -39,10 +87,17 @@ class ConfigError(RuntimeError):
     """Configuration is invalid. Message is safe to surface (contains no secrets)."""
 
 
+ProviderType = Literal["openai_compatible", "gemini"]
+
+
 class ProviderConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
 
     name: str
+    provider_type: ProviderType = Field(
+        default="openai_compatible",
+        validation_alias=AliasChoices("type", "provider_type"),
+    )
     base_url: str
     api_key: str | None = None
     models: tuple[str, ...] = ()
@@ -83,8 +138,12 @@ class Settings(BaseModel):
     max_concurrent_requests: int = Field(default=20, ge=1, le=1_000)
 
     # Storage (T-102). None = an in-memory database (tests and embedded use); load_settings()
-    # fills in `data/jarvis.db` under the repository, or JARVIS_DB_FILE when set.
+    # fills in `data/jarvis.db` under the repository (or the user's app-data directory for the
+    # packaged executable), or JARVIS_DB_FILE when set.
     database_file: str | None = None
+    # Local UI-managed provider settings (name/type/base_url/models/api_key). Loaded only
+    # when no explicit providers were passed to create_app(); never exposed with secrets.
+    providers_file: str | None = None
     # Retention defaults: runs, logged messages, and empty conversations older than these are
     # deleted on startup and every JARVIS_RETENTION_SWEEP_HOURS. Named or non-empty
     # conversations are never deleted automatically (they are the user's data).
@@ -165,7 +224,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             requests_per_minute=rate_limit,
             max_concurrent_requests=max_concurrent,
             database_file=(env.get("JARVIS_DB_FILE") or "").strip()
-            or str(_PROJECT_ROOT / "data" / "jarvis.db"),
+            or str(_default_database_file(env)),
+            providers_file=(env.get("JARVIS_PROVIDERS_FILE") or "").strip()
+            or str(_default_providers_file(env)),
         )
     except ValidationError as exc:
         # Pydantic's default preview embeds the submitted value (T-118), which may be a URL
@@ -176,6 +237,19 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     # Raised outside the except block so neither __cause__ nor __context__ holds the
     # ValidationError: no traceback, repr or debugger can print the rejected input.
     raise ConfigError(message)
+
+
+def validate_provider_configs(items: Iterable[Mapping[str, Any]]) -> tuple[ProviderConfig, ...]:
+    """Validate provider entries without echoing submitted values (secrets stay out of errors)."""
+    try:
+        configs = tuple(ProviderConfig.model_validate(item) for item in items)
+    except ValidationError as exc:
+        raise ConfigError(f"invalid provider configuration: {_safe_errors(exc)}") from None
+    names = [cfg.name for cfg in configs]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise ConfigError(f"duplicate provider names: {', '.join(duplicates)}")
+    return configs
 
 
 def _safe_errors(exc: ValidationError) -> str:

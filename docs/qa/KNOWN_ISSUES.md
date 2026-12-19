@@ -1,301 +1,43 @@
-# JARVIS Known Issues
+# Known issues and limitations
 
-**Purpose:** Centralized tracking of all known issues, bugs, limitations, and technical debt.
+State as of 2026-12-13, after T-101 (streaming), T-102 (persistence) and T-104 (adapter fidelity),
+the T-117 loopback bind enforcement and the mandatory-token policy. Each item is a real limitation,
+not a wish list. Items closed by the review are recorded in `IMPLEMENTATION_LOG.md` and
+`COLLABORATION_LOG.md`.
 
-**Status:** Updated 2026-12-13 — Reflects ADR-013 through ADR-017, 250 tests passing, PHASE1_ACCEPTANCE.md contracts. The live table is [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) at the repo root; this file keeps the long-form entries.
+| ID | Limitation | Impact | Planned fix |
+| --- | --- | --- | --- |
+| K-01 | ~~No OS-level loopback bind enforcement~~ | **closed (T-117 R-1)**: `python -m jarvis` refuses any non-loopback `--host` before Uvicorn opens the socket and binds `127.0.0.1` by default. Starting `uvicorn` by hand still bypasses this; the middleware keeps refusing non-loopback peers either way | — |
+| K-02 | ~~No `/api/v1` run endpoints~~ | **closed (T-116)**: start, poll, SSE events and cancel exist | — |
+| K-03 | ~~Chat is non-streaming~~ | **closed (T-101)**: `stream: true` on `POST /api/v1/runs` emits one `run.delta` per upstream chunk over the existing SSE path; the snapshot carries the replay | — |
+| K-04 | ~~No persistence~~ | **closed (T-102)**: runs, events, conversations and messages live in `data/jarvis.db` (stdlib `sqlite3`, ordered migrations, retention). `facts` still waits for the memory milestone (ADR-013) | — |
+| K-05 | Event bus is in-process and non-durable | Late subscribers still miss live events, but `GET /api/v1/events` (with `Last-Event-ID`) replays stored run events after a restart. Not an audit log | durable broker only if scaling |
+| K-06 | Slow WebSocket clients lose events | Overflow drops the newest event by design; the counter is exposed only on `/api/v1/health` | acceptable; add metrics later |
+| K-23 | ~~Capability filtering for ambiguous bare models is test-only~~ | **closed (T-101)**: `api.py` passes `allow_guess=bool(required)`; a streamed request narrows `shared` to the provider that supports streaming (tested end to end) | — |
+| K-24 | No remote access path by decision | Non-loopback binds, pairing and proxy support are unimplemented and frozen (ADR-016); the app is loopback-only | product decision |
+| K-07 | Native Gemini API is now supported (`type: "gemini"`); NVIDIA and local runtimes use the OpenAI-compatible adapter | Anthropic remains unadapted; NVIDIA/Gemini live calls were not exercised in this environment (mock-transport tests only). Provider secrets are stored in the local `providers.json` file; API responses expose only `has_api_key` | add Anthropic only when needed; consider OS keychain storage |
+| K-21 | Hypothesis property tests are not executed on Windows dev runs | The `.venv` has no Hypothesis (sandbox blocks `pip` temp writes), so only CI's Ubuntu legs execute them; a property-test regression could reach a Windows-only run unnoticed | run `pip install -e ".[dev]"` outside the sandbox, or keep using CI as the proof |
+| K-22 | ~~Pydantic floor (`>=2.8`) older than the version in use~~ | **closed (ADR-017)**: the floor is now `>=2.11`, the version whose rename caused the silent validation loss; the shim in `config.py` keeps 2.11+ working | — |
+| K-25 | Streaming currently shows no time-to-first-token metric and no backpressure on the client | A very slow SSE reader is buffered in memory by Starlette; the run itself is complete before that matters, and the 1000-event cap bounds memory | add a per-run metric with the dashboard (T-106) |
+| K-26 | A gateway that reports no `usage` gets `*_tokens_estimated` (4-chars-per-token heuristic) | Cost dashboards must read the `*_estimated` keys separately; estimates are never mixed into `prompt_tokens` | real adapters or a tokenizer dependency if accuracy matters |
+| K-27 | Transient retry covers only HTTP 429 and is capped at one attempt | 5xx is not retried on purpose (the request may have already reached the model); transport errors are reported, not retried | revisit with T-110 (tool calls) |
+| K-08 | Capabilities report `false` for vision/tools/embeddings | Correct but unhelpful: the adapter truly lacks these, so clients cannot select a capable model yet. Streaming is the one capability this adapter implements (`reported`, never `verified`) | T-104 follow-up, T-110 |
+| K-09 | No tools, function calling or images | Text chat only | T-110 |
+| K-10 | `models` in provider config is hand-written | Nothing discovers models from the provider | T-105 |
+| K-11 | WebSocket idle keepalive is 30 s | A client that disconnects while idle holds its subscription until the next send fails | revisit with the dashboard (T-106) |
+| K-12 | Native PySide6/Qt desktop app exists (T-122) with Home/Chat/Memory/Settings and a local HTML dashboard fallback (T-120); native no-temp installer and portable ZIP exist (T-121); React/TypeScript dashboard and Tauri shell are still not built | The Windows desktop app is usable without a browser, but T-106 React/build/Playwright acceptance and T-107 Tauri shell remain open | T-106, T-107 (deferred: PWA unless a desktop-only need appears) |
+| K-13 | Windows-only verification | Cross-platform claims are untested; a CI workflow exists but has never run on GitHub | T-115 (needs the push; no credentials in this session) |
+| K-14 | Legacy routes have no deprecation date | Two surfaces (`/chat`, `/conversations` and `/api/v1/runs`) coexist; clients need a schedule | set when the dashboard lands (T-106) |
+| K-15 | Capability evidence is still `adapter_static` | No probe-based verification against a real vendor: implemented code paths are reported, not verified | T-104 follow-up (probes) |
+| K-16 | ~~Rejected provider URL may be echoed in configuration errors~~ | **closed (T-118)**: `ConfigError` is built from location + validator text only and drops the exception chain | — |
+| K-17 | ~~Browser WebSocket cannot send an `Authorization` header~~ | **closed for local browser clients (T-117 first slice)**: `/api/v1/ws-ticket` issues a 30-second, one-use ticket after bearer auth | — |
+| K-18 | ~~Run state is in-memory and never evicted~~ | **closed (T-102)**: runs are written to SQLite at every transition, an interrupted run is recovered as `failed`/`interrupted`, and retention deletes terminal runs older than 30 days | — |
+| K-19 | ~~SSE events cannot be resumed~~ | **closed (T-102)**: every event has a stable `event_id`, `Last-Event-ID` resumes a run stream, and `GET /api/v1/runs/{id}` returns the stored replay | — |
+| K-28 | ~~Packaged app opens its dashboard in an Edge/Chrome app window~~ | **closed (T-122)**: frozen no-arg launch opens a native PySide6/Qt desktop window directly; installed copy verified running with local backend ready and no browser | — |
+| K-20 | Runs have no session ownership model | Non-null `session_id` is explicitly rejected with 422; run access is scoped only to the shared bearer token, not to per-session ownership | define authenticated session identity/ownership before accepting session IDs (T-102 follow-up) |
 
----
+Closed this round: T-101 (token streaming end to end), T-102 (SQLite persistence, restart recovery,
+retention, replay), T-104 (streaming in the real adapter, bounded transient retry, labelled token
+estimates), T-117 R-1 (refuse a non-loopback bind), K-23, K-22.
 
-## Issue Format
-
-```markdown
-### ISSUE-XXX: [Short Title]
-
-- **ID:** ISSUE-XXX
-- **Severity:** CRITICAL / HIGH / MEDIUM / LOW / INFO
-- **Type:** BUG / LIMITATION / TECH_DEBT / SECURITY / PERFORMANCE / DOCS
-- **Component:** [Module/Component name]
-- **Status:** OPEN / IN_PROGRESS / BLOCKED / FIXED / WONT_FIX / DUPLICATE
-- **Reported By:** [Agent]
-- **Assigned To:** [Agent]
-- **Created:** YYYY-MM-DD
-- **Updated:** YYYY-MM-DD
-- **Related Tasks:** [Task IDs]
-- **Related PRs:** [PR numbers]
-- **Description:** [Detailed description]
-- **Reproduction Steps:** [Steps to reproduce]
-- **Expected Behavior:** [What should happen]
-- **Actual Behavior:** [What actually happens]
-- **Evidence:** [Logs, screenshots, test results]
-- **Root Cause:** [If known]
-- **Workaround:** [If any]
-- **Fix Plan:** [How to fix]
-- **Verification:** [How to verify fix]
-```
-
----
-
-## Issue Index (Current)
-
-| ID | Severity | Type | Component | Status | Title |
-|----|----------|------|-----------|--------|-------|
-| K-01 | HIGH | SECURITY | Auth | OPEN | No rate limiting/Host checks for non-loopback (ADR-016 deferred) |
-| K-02 | HIGH | LIMITATION | Streaming | FIXED | No streaming (T-101) |
-| K-03 | HIGH | LIMITATION | Persistence | FIXED | No persistence (T-102) |
-| K-04 | HIGH | LIMITATION | Frontend | OPEN | No frontend/shell (T-106/107 pending) |
-| K-05 | HIGH | TECH_DEBT | CI/CD | OPEN | Windows-only verification (T-115 CI not run on GitHub) |
-| K-06 | MEDIUM | LIMITATION | Provider | OPEN | Only OpenAI wire format (T-104 pending) |
-| K-07 | MEDIUM | LIMITATION | Events | OPEN | Event bus in-process, non-durable |
-| K-08 | MEDIUM | LIMITATION | Capabilities | OPEN | Capabilities report `false` for streaming/vision/tools |
-| K-09 | MEDIUM | LIMITATION | Tools | OPEN | No tools, function calling or images |
-| K-10 | MEDIUM | TECH_DEBT | Config | OPEN | `models` in provider config is hand-written |
-| K-11 | LOW | TECH_DEBT | WS | OPEN | WebSocket idle keepalive is 30s |
-| K-12 | MEDIUM | LIMITATION | Frontend | OPEN | No frontend or desktop shell |
-| K-13 | HIGH | BLOCKER | CI/CD | OPEN | Cross-platform claims untested (T-115 CI not run) |
-| K-14 | LOW | DOCS | Legacy | OPEN | Legacy routes have no deprecation date |
-| K-15 | MEDIUM | TECH_DEBT | Capabilities | OPEN | Capability evidence is `adapter_static` only |
-| K-16 | HIGH | SECURITY | Config | FIXED | ConfigError leaked ValidationError (T-118) |
-| K-17 | MEDIUM | SECURITY | WS | OPEN | Browser WS cannot send Authorization header |
-| K-18 | MEDIUM | LIMITATION | Runs | FIXED | Run state in-memory, no retention (T-102) |
-| K-19 | MEDIUM | LIMITATION | Runs | FIXED | SSE no resume from Last-Event-ID (T-102) |
-| K-20 | MEDIUM | SECURITY | Auth | OPEN | Session ownership model incomplete (T-102 P-9) |
-| K-21 | LOW | TECH_DEBT | Tests | OPEN | Hypothesis tests only run on CI (not local) |
-| K-22 | LOW | TECH_DEBT | Routing | FIXED | Pydantic `>=2.11` rename lost `populate_by_name` |
-| K-23 | MEDIUM | TECH_DEBT | API | FIXED | `allow_guess` wiring in api.py (T-101) |
-| ROUTING-001 | HIGH | BUG | Routing | FIXED | Capability filter missing on ambiguous models (ADR-014) |
-
----
-
-## Open Issues (Current)
-
-### K-01: No Rate Limiting/Host Checks for Non-Loopback (ADR-016 Deferred)
-- **Severity:** HIGH
-- **Type:** SECURITY
-- **Component:** Auth
-- **Status:** OPEN (ADR-016 deferred; R-1 shipped)
-- **Related Tasks:** T-117 (R-1 done, R-2…R-4 frozen), ADR-016
-- **Description:** Auth is mandatory unless `JARVIS_DEV=1`, peers must be loopback, and `python -m jarvis` refuses a non-loopback bind. Remote pairing does not exist; a hand-started `uvicorn` bypasses the bind guard. A local browser page can still reach the loopback API (Host/Origin checks reduce that).
-- **Fix Plan:** R-2/R-3/R-4 when remote access becomes a product requirement
-- **Blocked On:** Product decision (is remote access a feature?)
-
-### K-02: No Streaming (T-101) — FIXED 2026-12-13
-- **Status:** FIXED
-- **Fix:** `stream: true` on `POST /api/v1/runs` emits `run.delta` events over the existing SSE/WS path; snapshot replay; per-chunk timeout; `error.partial_content`; adapter `stream_chat`; capability `streaming` supported as `reported`. Tests: `test_streaming.py` (28).
-
-### K-03: No Persistence (T-102) — FIXED 2026-12-13
-- **Status:** FIXED
-- **Fix:** `backend/jarvis/storage.py`, stdlib `sqlite3`, ordered migrations, runs/events/conversations/messages, retention; restart recovery of interrupted runs. Tests: `test_persistence.py` (19) plus a two-process Uvicorn proof in `TEST_REPORT.md`.
-
-### K-04: No Frontend/Shell (T-106/107 Pending)
-- **Severity:** HIGH
-- **Type:** LIMITATION
-- **Component:** Frontend
-- **Status:** OPEN
-- **Related Tasks:** T-106, T-107 (blocked on Rust)
-- **Description:** No user-facing application yet, only an API.
-- **Fix Plan:** React/TS dashboard (T-106) after T-101; PWA first, Tauri deferred (ADR-016)
-
-### K-05: Windows-Only Verification (T-115 CI Not Run)
-- **Severity:** HIGH
-- **Type:** TECH_DEBT
-- **Component:** CI/CD
-- **Status:** OPEN
-- **Related Tasks:** T-115 (CI matrix)
-- **Description:** Cross-platform claims are untested; CI workflow exists but never run on GitHub Actions.
-- **Fix Plan:** Push CI to GitHub, enable runners, verify 9-cell matrix (3.11/3.12/3.13 × ubuntu/macos/windows)
-
-### K-06: Only OpenAI Wire Format (T-104 Pending)
-- **Severity:** MEDIUM
-- **Type:** LIMITATION
-- **Component:** Provider
-- **Status:** OPEN
-- **Related Tasks:** T-104 (third per ADR-013)
-- **Description:** Anthropic and Gemini native APIs need adapters (their OpenAI-compatible gateways work today).
-- **Fix Plan:** Native adapters using `httpx`, no vendor SDKs, evidence-based capabilities
-
-### K-07: Event Bus In-Process, Non-Durable
-- **Severity:** MEDIUM
-- **Type:** LIMITATION
-- **Component:** Events
-- **Status:** OPEN
-- **Description:** No replay for late subscribers; workers do not share events; unsuitable as audit log.
-- **Fix Plan:** Durable log when scaling (T-102 / message broker)
-
-### K-08: Capabilities Report `false` for Streaming/Vision/Tools
-- **Severity:** MEDIUM
-- **Type:** LIMITATION
-- **Component:** Capabilities
-- **Status:** OPEN
-- **Related Tasks:** T-101, T-104, T-105
-- **Description:** Adapter truly lacks these, so capability-aware routing cannot select a capable model yet.
-- **Fix Plan:** Flip to `true` with probe/verified evidence when adapters implement them (T-101, T-104)
-
-### K-09: No Tools, Function Calling or Images
-- **Severity:** MEDIUM
-- **Type:** LIMITATION
-- **Component:** Tools
-- **Status:** OPEN
-- **Related Tasks:** T-105, T-110
-- **Description:** Text chat only. Tool-use mapping documented but not implemented.
-
-### K-10: `models` in Provider Config is Hand-Written
-- **Severity:** MEDIUM
-- **Type:** TECH_DEBT
-- **Component:** Config
-- **Status:** OPEN
-- **Description:** Nothing discovers models from the provider automatically.
-- **Fix Plan:** Model discovery from provider (future enhancement)
-
-### K-11: WebSocket Idle Keepalive is 30s
-- **Severity:** LOW
-- **Type:** TECH_DEBT
-- **Component:** WS
-- **Status:** OPEN
-- **Description:** Client that disconnects while idle holds subscription until next send fails.
-- **Fix Plan:** Revisit with T-101 streaming
-
-### K-12: No Frontend or Desktop Shell
-- **Severity:** MEDIUM
-- **Type:** LIMITATION
-- **Component:** Frontend
-- **Status:** OPEN
-- **Related Tasks:** T-106, T-107 (blocked: Rust toolchain absent)
-- **Description:** No user-facing application yet, only an API.
-
-### K-13: Cross-Platform Claims Untested (T-115 CI Not Run)
-- **Severity:** HIGH
-- **Type:** BLOCKER
-- **Component:** CI/CD
-- **Status:** OPEN
-- **Related Tasks:** T-115
-- **Description:** CI workflow exists but never run on GitHub Actions; no Linux/macOS/Python 3.11-3.12 evidence.
-- **Fix Plan:** Push to GitHub, enable runners
-
-### K-14: Legacy Routes Have No Deprecation Date
-- **Severity:** LOW
-- **Type:** DOCS
-- **Component:** Legacy
-- **Status:** OPEN
-- **Description:** Two surfaces (`/chat` and `/api/v1/runs`) coexist; clients need a schedule.
-- **Fix Plan:** Set when dashboard lands (T-106)
-
-### K-15: Capability Evidence is `adapter_static` Only
-- **Severity:** MEDIUM
-- **Type:** TECH_DEBT
-- **Component:** Capabilities
-- **Status:** OPEN
-- **Related Tasks:** T-104 (real adapters)
-- **Description:** No probe-based verification; user override is reported, never verified (ADR-008).
-
-### K-17: Browser WebSocket Cannot Send Authorization Header
-- **Severity:** MEDIUM
-- **Type:** SECURITY
-- **Component:** WS
-- **Status:** OPEN
-- **Related Tasks:** T-117
-- **Description:** Browser WS cannot attach bearer token; needs subprotocol/cookie/pairing.
-- **Fix Plan:** Short-lived ticket via subprotocol (implemented in security.py), pairing flow deferred
-
-### K-18: Run State In-Memory, No Retention — FIXED 2026-12-13
-- **Status:** FIXED
-- **Fix:** SQLite persistence (`backend/jarvis/storage.py`) with ordered migrations, WAL, and a retention sweep; a restart recovers unfinished runs as `failed`/`interrupted`. Tests: `test_retention_evicts_old_rows`, `test_retention_never_deletes_named_conversations`, `test_runs_survive_restart`, `test_interrupted_run_is_recovered_as_failed`.
-
-### K-19: SSE No Resume from Last-Event-ID — FIXED 2026-12-13
-- **Status:** FIXED
-- **Fix:** Events are stored per run (bounded at `MAX_STORED_EVENTS = 1000`) and `GET /runs/{id}/events` resumes after `Last-Event-ID`; `GET /api/v1/events` replays stored events. Tests: `test_sse_resume_with_last_event_id_skips_seen_deltas`, `test_event_replay_after_restart`, `test_events_are_bounded_per_run`.
-
-### K-20: Session Ownership Model Incomplete
-- **Severity:** MEDIUM
-- **Type:** SECURITY
-- **Component:** Auth
-- **Status:** OPEN
-- **Related Tasks:** T-102 (P-9)
-- **Description:** `session_id` accepted only with ownership check; before that it stays rejected.
-- **Fix Plan:** Ownership model in T-102 P-9
-
-### K-21: Hypothesis Tests Only Run on CI
-- **Severity:** LOW
-- **Type:** TECH_DEBT
-- **Component:** Tests
-- **Status:** OPEN
-- **Related Tasks:** T-115 (CI must run them)
-- **Description:** Property tests use Hypothesis which is only installed in CI; Windows-only local runs skip them.
-- **Fix Plan:** CI runs them; document in PHASE1_ACCEPTANCE.md C-4
-
-### K-22/K-23: `allow_guess` Wiring in api.py — FIXED 2026-12-13
-- **Status:** FIXED
-- **Fix:** the runs route passes `allow_guess=bool(required)` (and adds `streaming` to the required capabilities for a streamed request), so ADR-014 narrowing is reachable from a client but never guesses without a requirement. K-22 (Pydantic `>=2.11` rename) closed by requiring `pydantic>=2.11` and using `validate_by_name`. Tests: `test_stream_flag_narrows_an_ambiguous_model`, `test_non_streaming_request_keeps_ambiguity_an_error`.
-
----
-
-## Fixed Issues
-
-### ROUTING-001: Capability Filter Missing on Ambiguous Models (ADR-014)
-- **Severity:** WAS HIGH
-- **Type:** BUG
-- **Component:** Routing
-- **Status:** FIXED (2026-12-13)
-- **Description:** `ModelRouter` had no capability filter. Two providers advertising `shared`, request requiring `streaming` → failure even when exactly one provider supported it.
-- **Fix:** `resolve(model, required, allow_guess=True)` filters ambiguous bare models by capability; 4 tests added
-- **Verification:** 4 new tests in `test_routing.py` pass; suite now 250 tests passing (2026-12-13)
-
-### K-16: ConfigError Leaked ValidationError (T-118)
-- **Severity:** WAS HIGH
-- **Type:** SECURITY
-- **Component:** Config
-- **Status:** FIXED (2026-12-12)
-- **Description:** `ConfigError` chained `ValidationError` which could expose submitted URL with credentials.
-- **Fix:** `include_input=False`, `include_url=False`, raised `from None`
-
-### ARCH-R01: Ambiguous Bare Model Routing (T-112)
-- **Severity:** WAS HIGH
-- **Type:** BUG
-- **Component:** Routing
-- **Status:** FIXED (2026-12-12)
-- **Description:** Bare model advertised by multiple providers silently picked first (config-order tie-break).
-- **Fix:** Now raises `RouterError` with provider names
-
-### ARCH-R02: Raw Upstream Error Bodies Reached API/Events (T-113)
-- **Severity:** WAS HIGH
-- **Type:** SECURITY
-- **Component:** Providers
-- **Status:** FIXED (2026-12-12)
-- **Description:** Raw upstream error bodies could leak into API responses and event stream.
-- **Fix:** `ProviderError` carries only `code`, `retryable`, `upstream_status`
-
-### ARCH-R05: CI/Cross-Platform Blocker (T-115)
-- **Severity:** WAS HIGH
-- **Type:** BLOCKER
-- **Component:** CI/CD
-- **Status:** PARTIAL (workflow written, needs GitHub run)
-- **Description:** No CI workflow; Windows-only evidence.
-- **Fix:** Workflow written (`.github/workflows/ci.yml`); needs GitHub push
-
----
-
-## Issue Metrics (Current)
-
-| Metric | Count |
-|--------|-------|
-| Total Open | 23 |
-| Critical | 0 |
-| High | 6 (K-01, K-02, K-03, K-04, K-05, K-13) |
-| Medium | 11 |
-| Low | 6 |
-| Fixed This Session | 2 (ROUTING-001, plus T-118 earlier) |
-
----
-
-## Task Tracking (Current Phase 1)
-
-| Task | Status | Owner | Blocked On |
-|------|--------|-------|------------|
-| T-102 Persistence | OPEN | Lead Engineer | Nothing (contracts written) |
-| T-101 Streaming | OPEN | Lead Engineer | T-102 |
-| T-104 Native Adapters | OPEN | Lead Engineer | T-101, native feature proven missing |
-| T-115 CI Matrix | OPEN | QA | **GitHub credentials (SEC_E_NO_CREDENTIALS)** |
-| T-117 Remote Exposure | BLOCKED | Lead Engineer | Product decision (is remote access a feature?) |
-
----
-
-*Updated 2026-12-13 — Reflects ADR-013 through ADR-017, 250 tests passing, PHASE1_ACCEPTANCE.md contracts, ROUTING-001 fixed.*
+Not closed this round: T-115 (push unavailable), T-106/T-107 (React dashboard/Tauri shell), T-108-T-111 (voice/vision/agents/automation), live vendor verification of NVIDIA/Gemini calls. Native desktop shell, streaming chat via local stub, memory injection, onedir app and no-temp installer were verified (T-121/T-122).

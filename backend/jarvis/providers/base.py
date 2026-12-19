@@ -27,9 +27,18 @@ class ProviderDescriptor:
 
 
 @dataclass(frozen=True)
+class ImageAttachment:
+    """Base64-encoded image sent to a vision-capable model (never logged)."""
+
+    mime_type: str
+    data: str
+
+
+@dataclass(frozen=True)
 class Message:
     role: Role
     content: str
+    images: tuple[ImageAttachment, ...] = ()
 
 
 @dataclass(frozen=True)

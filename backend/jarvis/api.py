@@ -14,8 +14,10 @@ import json
 import logging
 import re
 import secrets
+import sys
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -37,7 +39,13 @@ from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
 from . import __version__
-from .config import Settings, load_settings
+from .config import (
+    ConfigError,
+    ProviderConfig,
+    Settings,
+    load_settings,
+    validate_provider_configs,
+)
 from .errors import (
     V1_PREFIX,
     ApiError,
@@ -48,15 +56,31 @@ from .errors import (
 )
 from .events import EventBus
 from .limits import (
+    MAX_IMAGE_CHARS,
+    MAX_IMAGES_PER_MESSAGE,
     MAX_MESSAGE_CHARS,
     MAX_MESSAGES,
     MAX_MODEL_ID_CHARS,
     MAX_REQUIRED_CAPABILITIES,
     MAX_TOTAL_CHARS,
+    MAX_TOTAL_IMAGE_CHARS,
+    MAX_TOTAL_IMAGES,
 )
 from .providers.base import ChatRequest as ProviderChatRequest
-from .providers.base import Message, Provider, ProviderDescriptor, ProviderError
-from .providers.registry import ProviderRegistry, UnknownProvider, build_registry
+from .providers.base import (
+    ImageAttachment,
+    Message,
+    Provider,
+    ProviderDescriptor,
+    ProviderError,
+)
+from .providers.registry import (
+    ProviderRegistry,
+    UnknownProvider,
+    build_provider,
+    build_registry_from_configs,
+)
+from .providers.store import load_provider_configs, save_provider_configs
 from .routing import CapabilityError, ModelRouter, RouterError
 from .runs import TERMINAL_STATES, RunError, RunStore
 from .security import (
@@ -72,6 +96,20 @@ log = logging.getLogger("jarvis.api")
 
 _CORRELATION_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._~-]{8,128}$")
+_WEB_INDEX = Path(__file__).resolve().parent / "web" / "index.html"
+
+
+def _dashboard_html() -> str:
+    candidates = [_WEB_INDEX]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if isinstance(meipass, str):
+        candidates.append(Path(meipass) / "jarvis" / "web" / "index.html")
+    for candidate in candidates:
+        try:
+            return candidate.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    raise ApiError("not_found", "dashboard is unavailable", 404)
 
 
 class ChatMessage(BaseModel):
@@ -112,11 +150,25 @@ class RunContentPart(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
 
 
+class RunImage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mime_type: Literal["image/png", "image/jpeg", "image/webp"]
+    data: str = Field(min_length=16, max_length=MAX_IMAGE_CHARS)
+
+
 class RunMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: Literal["system", "user", "assistant", "tool"]
     content: list[RunContentPart] = Field(min_length=1, max_length=50)
+    images: list[RunImage] = Field(default_factory=list, max_length=MAX_IMAGES_PER_MESSAGE)
+
+    @model_validator(mode="after")
+    def _images_only_on_user_messages(self) -> RunMessage:
+        if self.images and self.role != "user":
+            raise ValueError("images are only allowed on user messages")
+        return self
 
 
 class RunOptions(BaseModel):
@@ -148,6 +200,12 @@ class RunIn(BaseModel):
         total = sum(len(part.text) for m in self.messages for part in m.content)
         if total > MAX_TOTAL_CHARS:
             raise ValueError(f"total message content exceeds {MAX_TOTAL_CHARS} characters")
+        image_count = sum(len(m.images) for m in self.messages)
+        if image_count > MAX_TOTAL_IMAGES:
+            raise ValueError(f"too many message images (max {MAX_TOTAL_IMAGES})")
+        image_chars = sum(len(img.data) for m in self.messages for img in m.images)
+        if image_chars > MAX_TOTAL_IMAGE_CHARS:
+            raise ValueError("total image payload is too large")
         if self.session_id is not None:
             raise ValueError("session_id is not supported until session ownership is implemented")
         if self.provider_id and not self.model_id:
@@ -167,6 +225,25 @@ class MessageIn(BaseModel):
     # Bounded separately so an oversized message is a 422 here, not a runaway file.
     role: Literal["system", "user", "assistant", "tool"]
     content: str = Field(min_length=1, max_length=MAX_TOTAL_CHARS)
+
+
+class ProviderSettingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    type: Literal["openai_compatible", "gemini"] = "openai_compatible"
+    base_url: str = Field(min_length=1, max_length=2048)
+    api_key: str | None = Field(default=None, max_length=8192)
+    clear_api_key: bool = False
+    models: list[str] = Field(default_factory=list, max_length=200)
+    display_name: str | None = Field(default=None, max_length=200)
+    capabilities: dict[str, dict[str, bool | None]] = Field(default_factory=dict)
+
+
+class ProviderSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    providers: list[ProviderSettingIn] = Field(max_length=100)
 
 
 class RunOut(BaseModel):
@@ -207,13 +284,38 @@ def _fingerprint(body: RunIn) -> str:
     return hashlib.sha256(body.model_dump_json().encode()).hexdigest()
 
 
+def _public_provider_setting(cfg: ProviderConfig) -> dict[str, Any]:
+    return {
+        "name": cfg.name,
+        "type": cfg.provider_type,
+        "base_url": cfg.base_url,
+        "models": list(cfg.models),
+        "display_name": cfg.display_name,
+        "has_api_key": bool(cfg.api_key),
+    }
+
+
 def create_app(
     settings: Settings | None = None,
     providers: Iterable[Provider] | None = None,
     database_file: str | None = None,
+    providers_file: str | None = None,
 ) -> FastAPI:
     settings = settings or load_settings()
-    registry = ProviderRegistry(providers) if providers is not None else build_registry(settings)
+    providers_file = providers_file if providers_file is not None else settings.providers_file
+    provider_configs = list(settings.providers)
+    if providers is None and providers_file and Path(providers_file).exists():
+        try:
+            provider_configs = list(load_provider_configs(providers_file))
+        except ConfigError as exc:
+            log.error("saved provider settings were ignored: %s", exc)
+    if providers is not None:
+        registry = ProviderRegistry(providers)
+    else:
+        try:
+            registry = build_registry_from_configs(provider_configs, settings)
+        except ValueError as exc:
+            raise ConfigError(f"invalid provider configuration: {exc}") from None
     router = ModelRouter(registry, settings)
     bus = EventBus()
     # In-memory SQLite when no file is given (tests); production always passes a file.
@@ -292,6 +394,17 @@ def create_app(
     app.add_exception_handler(ApiError, api_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(StarletteHTTPException, http_error_handler)  # type: ignore[arg-type]
+
+    # ------------------------------------------------------------------ local dashboard
+
+    @app.get("/", include_in_schema=False)
+    async def dashboard() -> Response:
+        html = _dashboard_html()
+        return Response(
+            content=html,
+            media_type="text/html; charset=utf-8",
+            headers={"cache-control": "no-store"},
+        )
 
     # ------------------------------------------------------------------ legacy (unversioned)
 
@@ -488,6 +601,55 @@ def create_app(
             "ticket_subprotocol": f"{WS_TICKET_PREFIX}{ticket}",
         }
 
+    @v1.get("/provider-settings", dependencies=[Depends(require_client)])
+    async def v1_provider_settings() -> list[dict[str, Any]]:
+        return [_public_provider_setting(cfg) for cfg in provider_configs]
+
+    @v1.put("/provider-settings", dependencies=[Depends(require_client)])
+    async def v1_update_provider_settings(body: ProviderSettingsIn) -> list[dict[str, Any]]:
+        nonlocal provider_configs, registry, router
+        existing = {cfg.name: cfg for cfg in provider_configs}
+        raw_items: list[dict[str, Any]] = []
+        for item in body.providers:
+            raw: dict[str, Any] = {
+                "name": item.name,
+                "type": item.type,
+                "base_url": item.base_url,
+                "models": item.models,
+            }
+            previous = existing.get(item.name)
+            if item.clear_api_key or item.api_key == "":
+                raw["api_key"] = None
+            elif item.api_key is not None:
+                raw["api_key"] = item.api_key
+            elif previous is not None and previous.api_key is not None:
+                raw["api_key"] = previous.api_key
+            if item.display_name is not None:
+                raw["display_name"] = item.display_name
+            if item.capabilities:
+                raw["capabilities"] = item.capabilities
+            elif previous is not None and previous.capabilities:
+                raw["capabilities"] = previous.capabilities
+            raw_items.append(raw)
+        try:
+            configs = list(validate_provider_configs(raw_items))
+            new_providers = [build_provider(cfg, settings) for cfg in configs]
+        except ConfigError as exc:
+            raise ApiError("invalid_request", str(exc), 400) from None
+        except ValueError as exc:
+            raise ApiError("invalid_request", str(exc), 400) from None
+        try:
+            save_provider_configs(providers_file, configs)
+        except ConfigError as exc:
+            raise ApiError("provider_unavailable", str(exc), 503) from None
+        provider_configs = configs
+        registry = ProviderRegistry(new_providers)
+        router = ModelRouter(registry, settings)
+        app.state.registry = registry
+        app.state.router = router
+        log.info("provider settings updated: %d provider(s)", len(registry))
+        return [_public_provider_setting(cfg) for cfg in provider_configs]
+
     @v1.get("/models", dependencies=[Depends(require_client)])
     async def v1_models(provider_id: str | None = None) -> list[dict[str, Any]]:
         if provider_id is None:
@@ -539,7 +701,14 @@ def create_app(
             raise ApiError("invalid_request", str(exc), 400) from None
 
         messages = [
-            Message(role=m.role, content="".join(part.text for part in m.content))
+            Message(
+                role=m.role,
+                content="".join(part.text for part in m.content),
+                images=tuple(
+                    ImageAttachment(mime_type=image.mime_type, data=image.data)
+                    for image in m.images
+                ),
+            )
             for m in body.messages
         ]
         try:

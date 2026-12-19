@@ -81,7 +81,7 @@ class OpenAICompatibleProvider:
         return capabilities_for(
             self._capability_overrides.get(model_id),
             ADAPTER_VERSION,
-            implemented={"streaming"},
+            implemented={"streaming", "vision"},
             unverified=CAPABILITY_NAMES,
         )
 
@@ -112,10 +112,23 @@ class OpenAICompatibleProvider:
         )
 
     def _chat_payload(self, request: ChatRequest) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "model": request.model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
-        }
+        messages: list[dict[str, Any]] = []
+        for message in request.messages:
+            if not message.images:
+                messages.append({"role": message.role, "content": message.content})
+                continue
+            parts: list[dict[str, Any]] = [{"type": "text", "text": message.content}]
+            for image in message.images:
+                parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{image.mime_type};base64,{image.data}",
+                        },
+                    }
+                )
+            messages.append({"role": message.role, "content": parts})
+        payload: dict[str, Any] = {"model": request.model, "messages": messages}
         if request.temperature is not None:
             payload["temperature"] = request.temperature
         if request.max_tokens is not None:

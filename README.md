@@ -2,9 +2,9 @@
 
 Personal AI assistant. This repository contains the Phase 0 core backend plus the Phase 1 slices:
 capability routing, the durable runs API, token streaming, SQLite persistence, provider adapter
-fidelity and local request hardening. Most product features—
-voice, vision, memory, agents, automation, dashboard, desktop shell—are still tracked in
-[TASKS.md](TASKS.md) and are **not implemented yet**.
+fidelity, local request hardening, first-class NVIDIA/Gemini/local provider support and a
+self-contained local dashboard. Voice, vision, long-term memory, agents, automation and the
+Tauri desktop shell are still tracked in [TASKS.md](TASKS.md) and are **not implemented yet**.
 
 ## Status at a glance
 
@@ -12,23 +12,90 @@ voice, vision, memory, agents, automation, dashboard, desktop shell—are still 
 | --- | --- |
 | FastAPI app with `/health`, `/providers`, `/chat`, `/ws/events` | working, tested (legacy surface, kept unchanged) |
 | `/api/v1` foundation: health, providers, models, error envelope, correlation ids | working, tested |
-| Universal provider adapter (OpenAI-compatible: OpenAI, Ollama, LM Studio, vLLM, OpenRouter, …) | working, tested |
+| Provider adapters (OpenAI-compatible: NVIDIA API, OpenAI, Ollama, LM Studio, vLLM, OpenRouter; native Gemini API) | working, tested with mock transports; live vendor keys not exercised in this environment |
 | Model routing (`provider/model`, unique bare model, default model) | working, tested; ambiguous bare names are rejected |
 | Per-model capability records with provenance | working; streaming is `supported` as `reported` (implemented here, not yet observed from a real vendor), everything else `false` until an adapter implements it |
 | Event bus with WebSocket fan-out | working, tested |
 | Chat streaming (`stream: true`, `run.delta` events over SSE/WS) | working, tested |
 | Runs API (`POST /api/v1/runs`, SSE events, cancel) | working, tested; runs are durable (SQLite) |
 | Memory / SQLite persistence (runs, events, conversations, messages, retention) | working, tested; `facts` (long-term memory) is still out of scope (ADR-013) |
+| Desktop app | native PySide6/Qt window (Apex-style dark shell): Home with animated core visualizer, Chat with streaming + conversations, Memory vault, Settings with NVIDIA/Gemini/Ollama/LM Studio provider setup and event log; local HTML dashboard remains served at `/` as fallback; React/TS T-106 and Tauri T-107 remain open |
 | Voice, vision, perception | not started |
 | Agents, tools, automation | not started |
-| React dashboard, Tauri shell | not started (Tauri deferred: PWA unless a desktop-only need is accepted) |
 | Bearer client-token auth | required on privileged routes at startup unless `JARVIS_DEV=1`; health stays open |
 | Local request hardening | loopback-peer + Host/Origin checks, bounded per-peer rate/concurrency limits, one-use browser WebSocket tickets, and `python -m jarvis` refuses a non-loopback bind; remote pairing and proxy support are not implemented—do not expose directly or through a proxy |
+| Windows app distribution | `dist/JARVIS-Setup-1.0.exe` native no-temp installer + `dist/JARVIS-Portable-1.0.zip`; launches the native Qt desktop window directly (no browser); installed copy verified running the desktop app and local backend; shortcuts and uninstall entry included |
 
 ## Requirements
 
 - Python 3.11+ (verified on 3.13.14)
 - No database or API key required to start
+
+---
+
+## Install / share the Windows app
+
+Build artifacts are in `dist/`:
+
+- **Installer:** `dist\JARVIS-Setup-1.0.exe` - download or share this single file. It is a native
+  .NET Framework Windows installer that writes the app directly into its permanent folder
+  **without extracting to a temporary directory**. It installs for the current user into
+  `%LOCALAPPDATA%\Programs\JARVIS` (no administrator rights), creates Desktop and Start Menu
+  shortcuts, adds an Apps & Features uninstall entry, and launches the app. If AppData is not
+  writable and no folder was chosen, it falls back to a writable folder next to setup.
+- **Portable:** `dist\JARVIS-Portable-1.0.zip` - share this ZIP, unzip it anywhere, and run
+  `JARVIS.exe` from the extracted folder. Keep `_internal` next to `JARVIS.exe`.
+- **Onedir app folder:** `dist\JARVIS\JARVIS.exe` (built for the installer and portable ZIP).
+  Earlier one-file builds are removed; nothing needs a per-launch temp directory.
+
+Double-click `JARVIS.exe` and a **native PySide6/Qt desktop window** opens directly - no browser,
+no blank page, no command line. The shell follows the APEX visual language: deep navy canvas
+(`#080B12`), graphite cards, electric blue/cyan accents, a left navigation rail with
+**Home, Chat, Memory, Settings**, and an animated geometric core visualizer. The local FastAPI
+backend runs inside the same process on loopback at `127.0.0.1`; provider keys, conversations,
+memories and logs stay on this machine. Command-line flags such as `--no-browser --port 8790`
+still run the server-only mode for automation.
+
+User data prefers `%LOCALAPPDATA%\JARVIS\data`, then `~/.jarvis/data`, then a `data` folder next
+to `JARVIS.exe` when AppData/home are restricted; `JARVIS_DATA_DIR` overrides the location.
+`desktop.log`, `jarvis.log`, `jarvis.db`, `providers.json`, `memories.json` and `mcp.json` live there.
+
+### Voice, vision, skills and MCP (native desktop)
+
+The Chat page has two toggles and a button above the composer:
+
+- **See screen** - captures the primary screen and attaches it as a JPEG to your next message
+  (never written to disk). Works with vision-capable models: NVIDIA / Gemini / OpenAI-compatible
+  (`image_url`) and Gemini native (`inline_data`). Limits: 4 images per message, 8 total,
+  6M encoded chars each / 12M total; images are allowed on user messages only.
+- **Skills** - lets JARVIS call tools. The model answers with
+  `{"tool":"name","arguments":{...}}` and JARVIS runs the tool only after you approve it in a
+  **JARVIS skill permission** dialog (Deny is the default; each action is approved separately).
+  Built-in allow-listed tools: list/focus windows, open notepad/calculator/paint/explorer/
+  settings/task manager/control panel, open http(s) links, type text or press allow-listed keys
+  in the previously focused window, read/write the clipboard, save to memory, speak. There is no
+  shell and no unrestricted computer access.
+- **Speak replies** - reads final assistant replies aloud with the Windows text-to-speech voice
+  (Microsoft David when installed).
+- **Talk** - push-to-talk: records one phrase from the default microphone with Windows Speech
+  Recognition (up to 10 s) and sends it; if the machine has no microphone/speech input the reason
+  is shown next to the button.
+
+**Settings -> Skills and MCP** adds MCP servers that speak newline-delimited JSON-RPC over stdio
+(for example `python my_server.py` or `npx some-mcp-server`). Each server has a name, command,
+JSON args and optional JSON env; enabled servers are started on launch/refresh, their tools
+appear as `mcp.<server>.<tool>` and run through the same permission dialog.
+
+Build the installer and portable ZIP (PySide6 is included in the `build` extra):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[build]"
+.\.venv\Scripts\python.exe scripts\build_installer.py
+```
+
+Run the native app from source with `.\.venv\Scripts\python.exe -m jarvis.desktop`
+(`PYTHONPATH=backend` or editable install). The browser dashboard at `/` remains available as a
+fallback when started through `python -m jarvis --open-browser`.
 
 ---
 
@@ -163,7 +230,7 @@ $ticket = ($ticketResp | ConvertFrom-Json).events_subprotocol
 
 ## Configuration Reference
 
-All configuration is environment based; nothing is read from files, nothing is logged.
+Environment configuration is read at startup. The local dashboard can also save provider settings to the machine-local `providers.json` under the app-data directory; secrets are never returned by the API. Nothing sensitive is logged.
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
@@ -174,17 +241,19 @@ All configuration is environment based; nothing is read from files, nothing is l
 | `JARVIS_DEV` | Dev | `0` | `1` = bypass auth for local dev; still refuses non-loopback |
 | `JARVIS_RATE_LIMIT_PER_MINUTE` | No | `120` | Token-bucket rate limit per peer (1–10000) |
 | `JARVIS_MAX_CONCURRENT_REQUESTS` | No | `20` | Max concurrent requests per peer (1–1000) |
-| `JARVIS_DB_FILE` | No | `data/jarvis.db` | SQLite file for persistence |
+| `JARVIS_DB_FILE` | No | `data/jarvis.db` (repo) / `%LOCALAPPDATA%\JARVIS\data\jarvis.db` (exe) | SQLite file for persistence |
+| `JARVIS_PROVIDERS_FILE` | No | `data/providers.json` (repo) / `%LOCALAPPDATA%\JARVIS\data\providers.json` (exe) | Dashboard-managed provider settings file |
 | `JARVIS_RETENTION_SWEEP_HOURS` | No | `24` | Retention sweep interval (hours) |
 | `JARVIS_RETENTION_RUNS_DAYS` | No | `30` | Run retention days |
-| `JARVIS_RETENTION_MESSAGES_DAYS` | No | `7` | Message retention days |
-| `JARVIS_RETENTION_SESSIONS_DAYS` | No | `30` | Empty session retention days |
+| `JARVIS_RETENTION_MESSAGES_DAYS` | No | `180` | Message retention days |
+| `JARVIS_RETENTION_SESSIONS_DAYS` | No | `90` | Empty session retention days |
 
 ### Provider Object Schema
 
 ```json
 {
   "name": "ollama",
+  "type": "openai_compatible",
   "base_url": "http://localhost:11434/v1",
   "api_key": "optional-for-local",
   "models": ["llama3.2", "codellama"],
@@ -196,6 +265,7 @@ All configuration is environment based; nothing is read from files, nothing is l
 }
 ```
 
+- **Provider type**: `openai_compatible` (default; NVIDIA API, Ollama, LM Studio, vLLM, OpenAI, etc.) or `gemini` (native Google Gemini API; base URL `https://generativelanguage.googleapis.com/v1beta`). NVIDIA uses `https://integrate.api.nvidia.com/v1`.
 - **Capabilities**: Override adapter defaults. Declared caps are `source: "user_override"`, `confidence: "reported"`. Omitted caps keep adapter defaults (`adapter_static`/`verified`).
 - **URL Safety**: Credentials, query strings, fragments, invalid ports rejected at config + adapter boundaries.
 
@@ -212,6 +282,8 @@ All configuration is environment based; nothing is read from files, nothing is l
 | GET | `/api/v1/models?provider_id=` | ✅ | Model IDs + capability records with evidence |
 | GET | `/api/v1/events` | ✅ | Stored run events (supports `?after=` / `Last-Event-ID`) |
 | POST | `/api/v1/ws-ticket` | ✅ | 30s one-use browser WS ticket |
+| GET | `/api/v1/provider-settings` | ✅ | Redacted provider settings (never returns keys) |
+| PUT | `/api/v1/provider-settings` | ✅ | Validate, apply and persist provider settings; blank key preserves saved key |
 | POST | `/api/v1/runs` | ✅ | Start run (requires `Idempotency-Key`) |
 | GET | `/api/v1/runs/{id}` | ✅ | Run state + result + event replay |
 | GET | `/api/v1/runs/{id}/events` | ✅ | SSE stream (`run.started` → `run.delta*` → `run.completed/failed/cancelled`) |
@@ -236,6 +308,7 @@ All configuration is environment based; nothing is read from files, nothing is l
 
 | Method | Path | Notes |
 | --- | --- | --- |
+| GET | `/` | No auth | Local dashboard page |
 | GET | `/health` | No auth, basic status |
 | GET | `/providers` | Auth required, simple list |
 | POST | `/chat` | Auth required, non-streaming |
@@ -254,6 +327,16 @@ $env:JARVIS_PROVIDERS='[{"name":"ollama","base_url":"http://localhost:11434/v1",
 ### LM Studio
 ```powershell
 $env:JARVIS_PROVIDERS='[{"name":"lmstudio","base_url":"http://localhost:1234/v1","models":["local-model"]}]'
+```
+
+### NVIDIA API
+```powershell
+$env:JARVIS_PROVIDERS='[{"name":"nvidia","type":"openai_compatible","base_url":"https://integrate.api.nvidia.com/v1","api_key":"nvapi-...","models":["meta/llama-3.3-70b-instruct"]}]'
+```
+
+### Google Gemini API (native)
+```powershell
+$env:JARVIS_PROVIDERS='[{"name":"gemini","type":"gemini","base_url":"https://generativelanguage.googleapis.com/v1beta","api_key":"...","models":["gemini-2.5-flash","gemini-2.0-flash"]}]'
 ```
 
 ### OpenAI / OpenRouter
@@ -281,14 +364,17 @@ JARVIS/
 │   │   ├── api.py          # FastAPI app (legacy + /api/v1)
 │   │   ├── config.py       # Pydantic settings from env
 │   │   ├── routing.py      # Model routing with capability gating
-│   │   ├── runs.py         # In-memory run lifecycle (T-116)
+│   │   ├── runs.py         # Run lifecycle persisted through storage (T-116/T-102)
 │   │   ├── storage.py      # SQLite persistence (T-102)
 │   │   ├── security.py     # Host/Origin, rate limit, WS tickets (T-117)
-│   │   ├── providers/      # Provider protocol + OpenAI-compatible adapter
+│   │   ├── providers/      # Provider protocol, OpenAI-compatible + native Gemini adapters, local settings store
+│   │   ├── web/            # Self-contained local dashboard
 │   │   ├── capabilities.py # Per-model capability records
 │   │   ├── events.py       # Event bus with WS fan-out
 │   │   └── limits.py       # Payload size limits
-│   └── tests/              # 203 tests passing
+│   └── tests/              # 292 tests passing
+├── jarvis.spec             # PyInstaller build specification
+├── scripts/                # Executable build script and entry point
 ├── .github/workflows/ci.yml  # CI pipeline (T-115)
 ├── .github/dependabot.yml    # Dependabot config
 └── docs/qa/                  # QA documentation
@@ -304,6 +390,13 @@ JARVIS/
 # Or specific modules:
 pytest backend/tests/test_persistence.py -v
 pytest backend/tests/test_routing.py -v
+```
+
+### Build the Windows Executable
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[build]"
+.\scripts\build_exe.ps1 -Clean
+.\dist\JARVIS.exe --port 8000
 ```
 
 ### Lint & Type Check
@@ -355,7 +448,7 @@ $env:JARVIS_DB_FILE = "C:\path\to\jarvis.db"
 ## Tests
 
 ```powershell
-# All tests (203 core)
+# All tests (292 collected)
 .\.venv\Scripts\python.exe -m pytest
 
 # Specific modules
@@ -382,7 +475,9 @@ pytest backend/tests/test_routing.py -v
 | Bearer auth + rate limiting | ✅ |
 | Host/Origin validation | ✅ |
 | WS tickets | ✅ |
-| **Streaming (T-101)** | 🚧 Next |
-| **Native adapters (T-104)** | 🚧 After T-101 |
-| **Frontend (T-106)** | 🚧 After T-101 |
-| **Desktop (T-107)** | 🚫 Deferred (PWA first) |
+| **Streaming (T-101)** | ✅ |
+| **Adapter fidelity (T-104)** | ✅ OpenAI-compatible + native Gemini adapter; Anthropic native adapter still deferred |
+| **Windows app distribution** | ✅ Native no-temp `JARVIS-Setup-1.0.exe` + `JARVIS-Portable-1.0.zip`; launches native PySide6/Qt desktop window (Home/Chat/Memory/Settings); installed copy verified running; 292 tests pass |
+| **Frontend (T-106)** | ⏳ Not started |
+| **Desktop Tauri shell (T-107)** | 🚫 Deferred (PWA first) |
+| **Voice, vision, agents, automation (T-108–T-111)** | ⏳ Not started |

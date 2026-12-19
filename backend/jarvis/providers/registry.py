@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
-from ..config import Settings
+from ..config import ProviderConfig, Settings
 from .base import Provider, ProviderError
+from .gemini import GeminiProvider
 from .openai_compat import OpenAICompatibleProvider
 
 
@@ -36,10 +37,9 @@ class ProviderRegistry:
         return self._providers[0] if self._providers else None
 
 
-def build_registry(settings: Settings) -> ProviderRegistry:
-    """Every configured provider currently speaks the OpenAI-compatible shape."""
-    providers: list[Provider] = [
-        OpenAICompatibleProvider(
+def build_provider(cfg: ProviderConfig, settings: Settings) -> Provider:
+    if cfg.provider_type == "gemini":
+        return GeminiProvider(
             name=cfg.name,
             base_url=cfg.base_url,
             api_key=cfg.api_key,
@@ -48,15 +48,34 @@ def build_registry(settings: Settings) -> ProviderRegistry:
             capability_overrides=cfg.capabilities,
             display_name=cfg.display_name,
         )
-        for cfg in settings.providers
-    ]
-    return ProviderRegistry(providers)
+    return OpenAICompatibleProvider(
+        name=cfg.name,
+        base_url=cfg.base_url,
+        api_key=cfg.api_key,
+        models=cfg.models,
+        timeout=settings.request_timeout,
+        capability_overrides=cfg.capabilities,
+        display_name=cfg.display_name,
+    )
+
+
+def build_registry_from_configs(
+    configs: Sequence[ProviderConfig], settings: Settings
+) -> ProviderRegistry:
+    return ProviderRegistry(build_provider(cfg, settings) for cfg in configs)
+
+
+def build_registry(settings: Settings) -> ProviderRegistry:
+    return build_registry_from_configs(settings.providers, settings)
 
 
 __all__ = [
+    "GeminiProvider",
     "OpenAICompatibleProvider",
     "ProviderError",
     "ProviderRegistry",
     "UnknownProvider",
+    "build_provider",
     "build_registry",
+    "build_registry_from_configs",
 ]

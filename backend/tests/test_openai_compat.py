@@ -185,7 +185,7 @@ def test_capabilities_default_to_adapter_limits() -> None:
     assert capabilities["streaming"].evidence.source == "adapter_static"
     assert capabilities["streaming"].evidence.confidence == "reported"
     # Everything not implemented by the adapter stays false — reported, not vendor-verified.
-    assert capabilities["vision"].supported is False
+    assert capabilities["vision"].supported is True
     assert capabilities["vision"].evidence.confidence == "reported"
 
 

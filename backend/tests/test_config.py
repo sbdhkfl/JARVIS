@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import traceback
+from pathlib import Path
 
 import pytest
 from jarvis.config import ConfigError, Settings, load_settings
@@ -197,8 +199,77 @@ def test_invalid_local_request_limits_rejected() -> None:
         load_settings({"JARVIS_CLIENT_TOKEN": "x" * 40, "JARVIS_MAX_CONCURRENT_REQUESTS": "many"})
 
 
+def test_provider_type_is_parsed_and_defaults_to_openai_compatible() -> None:
+    env = {
+        "JARVIS_PROVIDERS": json.dumps(
+            [
+                {
+                    "name": "gemini",
+                    "type": "gemini",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                    "models": ["gemini-2.0-flash"],
+                },
+                {"name": "ollama", "base_url": "http://localhost:11434/v1"},
+            ]
+        )
+    }
+    settings = load(env)
+    assert settings.providers[0].provider_type == "gemini"
+    assert settings.providers[1].provider_type == "openai_compatible"
+
+
+def test_unknown_provider_type_is_rejected() -> None:
+    env = {
+        "JARVIS_PROVIDERS": json.dumps(
+            [{"name": "p", "type": "telepathy", "base_url": "https://api.example.com/v1"}]
+        )
+    }
+    with pytest.raises(ConfigError, match=r"providers\.0\.type"):
+        load(env)
+
+
+def test_providers_file_defaults_and_env_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert load_settings({"JARVIS_DEV": "1"}).providers_file == str(
+        Path(__file__).resolve().parents[2] / "data" / "providers.json"
+    )
+    explicit = tmp_path / "providers.json"
+    settings = load_settings({"JARVIS_DEV": "1", "JARVIS_PROVIDERS_FILE": str(explicit)})
+    assert settings.providers_file == str(explicit)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    frozen = load_settings({"JARVIS_DEV": "1", "LOCALAPPDATA": str(tmp_path)})
+    assert frozen.providers_file == str(tmp_path / "JARVIS" / "data" / "providers.json")
+
+
 def test_no_client_token_means_none() -> None:
     assert load_settings({"JARVIS_DEV": "1"}).client_token is None
+
+
+def test_frozen_executable_uses_durable_local_app_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    settings = load_settings({"JARVIS_DEV": "1", "LOCALAPPDATA": str(tmp_path)})
+    assert settings.database_file == str(tmp_path / "JARVIS" / "data" / "jarvis.db")
+
+
+def test_frozen_executable_without_localappdata_uses_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    settings = load_settings({"JARVIS_DEV": "1"})
+    assert settings.database_file == str(tmp_path / ".jarvis" / "data" / "jarvis.db")
+
+
+def test_database_file_env_overrides_frozen_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    explicit = tmp_path / "custom.db"
+    settings = load_settings({"JARVIS_DEV": "1", "JARVIS_DB_FILE": str(explicit)})
+    assert settings.database_file == str(explicit)
 
 
 def test_programmatic_settings_still_validate_field_names() -> None:
@@ -251,3 +322,31 @@ def test_config_error_has_no_exception_context() -> None:
 
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+def test_frozen_app_falls_back_to_its_own_folder_when_appdata_and_home_blocked(
+    tmp_path, monkeypatch
+):
+    from jarvis import config
+
+    blocked = tmp_path / "blocked"
+    blocked.write_text("not a directory", encoding="utf-8")
+    home_file = tmp_path / "home-file"
+    home_file.write_text("not a directory", encoding="utf-8")
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    exe = app_dir / "JARVIS.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    monkeypatch.setattr(Path, "home", lambda: home_file)
+    assert config.writable_state_dir({"LOCALAPPDATA": str(blocked)}) == app_dir / "data"
+
+
+def test_writable_state_dir_respects_explicit_data_dir(monkeypatch):
+    from jarvis import config
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert config.writable_state_dir({"JARVIS_DATA_DIR": "/tmp/custom-jarvis"}) == Path(
+        "/tmp/custom-jarvis"
+    )

@@ -1,0 +1,891 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JARVIS</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: #111827;
+      --panel-2: #172033;
+      --border: #2a3650;
+      --text: #e5edf7;
+      --muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-2: #38bdf8;
+      --danger: #f87171;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg); color: var(--text); overflow: hidden; }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 8px; padding: 8px 11px; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: .5; cursor: default; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #07111f; font-weight: 700; }
+    button.danger { border-color: var(--danger); color: var(--danger); }
+    button.small { padding: 5px 8px; font-size: 12px; }
+    input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; outline: none; width: 100%; }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    label { display: block; font-size: 11px; color: var(--muted); margin-top: 7px; }
+    label input, label select { margin-top: 3px; font-size: 13px; }
+    .app { height: 100vh; display: grid; grid-template-columns: 270px minmax(0, 1fr) 360px; }
+    .sidebar, .inspector { background: var(--panel); border-right: 1px solid var(--border); min-height: 0; display: flex; flex-direction: column; }
+    .inspector { border-right: 0; border-left: 1px solid var(--border); }
+    .brand { display: flex; gap: 10px; align-items: center; padding: 18px 16px 12px; }
+    .logo { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #07111f; font-weight: 900; font-size: 20px; }
+    h1 { font-size: 18px; margin: 0; letter-spacing: .04em; }
+    .brand small { color: var(--muted); }
+    .sidebar-body { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
+    .section-title { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .1em; padding: 8px 4px 0; }
+    .conversation-list { overflow: auto; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .conversation { display: flex; align-items: center; gap: 6px; }
+    .conversation button.open { flex: 1; min-width: 0; text-align: left; border-color: transparent; background: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .conversation button.open.active { background: var(--panel-2); border-color: var(--border); }
+    .conversation button.remove { padding: 4px 7px; border-color: transparent; color: var(--muted); }
+    .conversation button.remove:hover { color: var(--danger); border-color: var(--danger); }
+    .auth-box { border-top: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 7px; }
+    .auth-box label { margin-top: 0; text-transform: uppercase; letter-spacing: .08em; }
+    .hint { font-size: 11px; color: var(--muted); line-height: 1.35; word-break: break-word; }
+    .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+    .topbar { border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; background: rgba(17, 24, 39, .75); }
+    .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); display: inline-block; }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(52, 211, 153, .7); }
+    .dot.bad { background: var(--danger); }
+    .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .controls label { color: var(--muted); font-size: 12px; margin: 0; }
+    .controls select { width: auto; max-width: 280px; }
+    .check { display: flex; gap: 5px; align-items: center; }
+    .check input { width: auto; }
+    .messages { flex: 1; min-height: 0; overflow: auto; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+    .empty { margin: auto; max-width: 560px; color: var(--muted); text-align: center; line-height: 1.6; }
+    .empty h2 { color: var(--text); margin: 0 0 8px; font-size: 22px; }
+    .bubble { max-width: min(780px, 92%); padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; white-space: pre-wrap; line-height: 1.55; overflow-wrap: anywhere; }
+    .bubble.user { align-self: flex-end; background: #1d3557; border-color: #315782; }
+    .bubble.assistant { align-self: flex-start; background: var(--panel); }
+    .bubble.error { border-color: var(--danger); color: #fecaca; }
+    .bubble .meta { font-size: 11px; color: var(--muted); margin-top: 8px; white-space: normal; }
+    .composer { display: flex; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); }
+    .composer textarea { flex: 1; resize: none; min-height: 48px; max-height: 180px; }
+    .composer button { min-width: 78px; }
+    .tabs { display: flex; border-bottom: 1px solid var(--border); }
+    .tab { flex: 1; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 12px; }
+    .tab.active { color: var(--text); border-bottom: 2px solid var(--accent); }
+    .panel { display: none; overflow: auto; padding: 12px; min-height: 0; flex: 1; }
+    .panel.active { display: block; }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .card { border: 1px solid var(--border); background: var(--panel-2); border-radius: 10px; padding: 10px; margin-bottom: 9px; }
+    .card h3 { margin: 0 0 6px; font-size: 14px; }
+    .card .line { font-size: 12px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .badge { font-size: 10px; color: var(--ok); border: 1px solid rgba(52, 211, 153, .45); border-radius: 99px; padding: 2px 6px; }
+    .provider-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 10px; background: rgba(11, 16, 32, .45); }
+    .provider-card .card-head strong { font-size: 13px; overflow-wrap: anywhere; }
+    .save-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+    .event-item { border-left: 2px solid var(--border); padding: 2px 0 8px 10px; margin-bottom: 8px; font-size: 12px; }
+    .event-type { color: var(--accent-2); font-weight: 700; }
+    .event-body { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+    .event-time { color: #64748b; font-size: 10px; }
+    @media (max-width: 1120px) {
+      .app { grid-template-columns: 220px minmax(0, 1fr); }
+      .inspector { display: none; }
+    }
+    @media (max-width: 720px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">J</div>
+      <div><h1>JARVIS</h1><small>Local AI assistant</small></div>
+    </div>
+    <div class="sidebar-body">
+      <button id="new-chat" class="primary">+ New conversation</button>
+      <div class="section-title">Conversations</div>
+      <div id="conversations" class="conversation-list"></div>
+    </div>
+    <div class="auth-box">
+      <label for="token">Client token</label>
+      <input id="token" type="password" autocomplete="off" placeholder="Required unless JARVIS_DEV=1">
+      <button id="connect">Connect</button>
+      <div id="auth-status" class="hint">Loopback only. Token stays in this browser tab.</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="status"><span id="health-dot" class="dot"></span><span id="health-text">Connecting...</span></div>
+      <div class="controls">
+        <label for="model">Model</label>
+        <select id="model"><option value="-1">Default model</option></select>
+        <label class="check"><input id="streaming" type="checkbox" checked> Stream</label>
+        <button id="cancel" class="danger" hidden>Cancel run</button>
+      </div>
+    </header>
+    <section id="messages" class="messages" aria-live="polite"></section>
+    <form id="composer" class="composer">
+      <textarea id="input" rows="2" placeholder="Message JARVIS... (Enter to send, Shift+Enter for newline)"></textarea>
+      <button id="send" class="primary" type="submit">Send</button>
+    </form>
+  </main>
+
+  <aside class="inspector">
+    <div class="tabs">
+      <button class="tab active" data-tab="providers">Providers</button>
+      <button class="tab" data-tab="events">Events</button>
+    </div>
+    <div id="panel-providers" class="panel active">
+      <div class="hint" style="margin-bottom:8px;">Add NVIDIA API, Google Gemini API, or local Ollama/LM Studio. Keys stay on this machine and are never returned by the API.</div>
+      <div class="preset-row">
+        <button class="small preset" data-preset="nvidia">NVIDIA API</button>
+        <button class="small preset" data-preset="gemini">Gemini API</button>
+        <button class="small preset" data-preset="ollama">Ollama (local)</button>
+        <button class="small preset" data-preset="lmstudio">LM Studio (local)</button>
+        <button class="small preset" data-preset="custom">Custom</button>
+      </div>
+      <div id="provider-forms"></div>
+      <div class="save-row">
+        <button id="save-providers" class="primary">Save providers</button>
+        <span id="provider-status" class="hint"></span>
+      </div>
+      <div id="provider-descriptors" style="margin-top:12px;"></div>
+    </div>
+    <div id="panel-events" class="panel">
+      <div id="events" class="event-list"></div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    token: sessionStorage.getItem("jarvis_token") || "",
+    sessionId: null,
+    messages: [],
+    models: [],
+    providerRows: [],
+    currentRun: null,
+    socket: null,
+    sending: false,
+  };
+
+  const fragment = new URLSearchParams(location.hash.replace(/^#/, ""));
+  if (fragment.get("token")) {
+    state.token = fragment.get("token");
+    sessionStorage.setItem("jarvis_token", state.token);
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  const PRESETS = {
+    nvidia: {
+      name: "nvidia",
+      type: "openai_compatible",
+      base_url: "https://integrate.api.nvidia.com/v1",
+      models: ["meta/llama-3.3-70b-instruct"],
+      display_name: "NVIDIA API",
+      has_api_key: false,
+    },
+    gemini: {
+      name: "gemini",
+      type: "gemini",
+      base_url: "https://generativelanguage.googleapis.com/v1beta",
+      models: ["gemini-2.5-flash", "gemini-2.0-flash"],
+      display_name: "Google Gemini API",
+      has_api_key: false,
+    },
+    ollama: {
+      name: "ollama",
+      type: "openai_compatible",
+      base_url: "http://localhost:11434/v1",
+      models: ["llama3.2"],
+      display_name: "Ollama (local)",
+      has_api_key: false,
+    },
+    lmstudio: {
+      name: "lmstudio",
+      type: "openai_compatible",
+      base_url: "http://localhost:1234/v1",
+      models: ["local-model"],
+      display_name: "LM Studio (local)",
+      has_api_key: false,
+    },
+    custom: {
+      name: "custom",
+      type: "openai_compatible",
+      base_url: "",
+      models: [],
+      display_name: "",
+      has_api_key: false,
+    },
+  };
+
+  function authHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (state.token) headers.Authorization = "Bearer " + state.token;
+    return headers;
+  }
+
+  async function api(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: authHeaders(options.headers || {}),
+    });
+    const text = await response.text();
+    let data = text;
+    try { data = text ? JSON.parse(text) : null; } catch (_) { /* non-JSON error */ }
+    if (!response.ok) {
+      const message = (data && data.error && data.error.message)
+        || (data && data.detail)
+        || ("Request failed (HTTP " + response.status + ")");
+      const error = new Error(typeof message === "string" ? message : JSON.stringify(message));
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function setAuthHint(text, bad = false) {
+    const hint = $("auth-status");
+    hint.textContent = text;
+    hint.style.color = bad ? "var(--danger)" : "var(--muted)";
+  }
+
+  function setProviderStatus(text, bad = false) {
+    const status = $("provider-status");
+    status.textContent = text;
+    status.style.color = bad ? "var(--danger)" : "var(--muted)";
+  }
+
+  function handleAuthError(error) {
+    if (error && error.status === 401) {
+      setAuthHint("Token required. Enter JARVIS_CLIENT_TOKEN, or launch with JARVIS_DEV=1.", true);
+      return true;
+    }
+    return false;
+  }
+
+  function scrollMessages() {
+    const box = $("messages");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function emptyState() {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    const title = document.createElement("h2");
+    title.textContent = "Ready when you are.";
+    const text = document.createElement("div");
+    text.textContent = "Configure NVIDIA, Gemini, or local AI in the Providers panel, then start a conversation below.";
+    empty.append(title, text);
+    return empty;
+  }
+
+  function renderMessages() {
+    const box = $("messages");
+    box.textContent = "";
+    if (!state.messages.length) {
+      box.appendChild(emptyState());
+      return;
+    }
+    for (const message of state.messages) {
+      const bubble = document.createElement("div");
+      bubble.className = "bubble " + (message.role === "user" ? "user" : "assistant");
+      bubble.textContent = message.content;
+      box.appendChild(bubble);
+    }
+    scrollMessages();
+  }
+
+  function appendMessage(role, content) {
+    const box = $("messages");
+    if (box.querySelector(".empty")) box.textContent = "";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble " + (role === "user" ? "user" : "assistant");
+    bubble.textContent = content;
+    box.appendChild(bubble);
+    scrollMessages();
+    return bubble;
+  }
+
+  async function loadHealth() {
+    try {
+      const health = await fetch("/api/v1/health").then((r) => r.json());
+      const providers = health.subsystems && health.subsystems.providers
+        ? health.subsystems.providers.count : 0;
+      const storage = health.subsystems && health.subsystems.storage
+        ? health.subsystems.storage.status : "unknown";
+      $("health-dot").className = "dot " + (health.ready ? "ok" : "bad");
+      $("health-text").textContent = "v" + health.version + " | " + providers
+        + " provider(s) | storage: " + storage;
+    } catch (_) {
+      $("health-dot").className = "dot bad";
+      $("health-text").textContent = "Backend unavailable";
+    }
+  }
+
+  function renderModels() {
+    const select = $("model");
+    const previous = select.value;
+    select.textContent = "";
+    const defaultOption = document.createElement("option");
+    defaultOption.value = "-1";
+    defaultOption.textContent = "Default model";
+    select.appendChild(defaultOption);
+    state.models.forEach((model, index) => {
+      const option = document.createElement("option");
+      option.value = String(index);
+      const streaming = model.capabilities && model.capabilities.streaming;
+      const suffix = streaming && streaming.supported ? " [stream]" : "";
+      option.textContent = model.provider_id + " / " + model.model_id + suffix;
+      select.appendChild(option);
+    });
+    if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  }
+
+  async function loadModels() {
+    try {
+      state.models = await api("/api/v1/models");
+      renderModels();
+      setAuthHint("Connected. Token stays in this browser tab.");
+    } catch (error) {
+      state.models = [];
+      renderModels();
+      if (!handleAuthError(error)) setAuthHint(error.message, true);
+    }
+  }
+
+  function renderProviderForms() {
+    const box = $("provider-forms");
+    box.textContent = "";
+    if (!state.providerRows.length) {
+      const empty = document.createElement("div");
+      empty.className = "hint";
+      empty.textContent = "No providers configured yet. Choose a preset above.";
+      box.appendChild(empty);
+      return;
+    }
+    state.providerRows.forEach((row, index) => {
+      const card = document.createElement("div");
+      card.className = "provider-card";
+      card.dataset.index = String(index);
+
+      const head = document.createElement("div");
+      head.className = "card-head";
+      const title = document.createElement("strong");
+      title.textContent = row.display_name || row.name || "New provider";
+      const remove = document.createElement("button");
+      remove.className = "small remove-provider";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () => {
+        state.providerRows.splice(index, 1);
+        renderProviderForms();
+      });
+      head.append(title, remove);
+      card.appendChild(head);
+
+      const addInput = (labelText, className, value, type) => {
+        const label = document.createElement("label");
+        label.textContent = labelText;
+        const input = document.createElement("input");
+        input.className = className;
+        input.type = type || "text";
+        input.value = value;
+        input.autocomplete = "off";
+        label.appendChild(input);
+        card.appendChild(label);
+      };
+      addInput("Name", "p-name", row.name || "");
+
+      const typeLabel = document.createElement("label");
+      typeLabel.textContent = "Adapter type";
+      const typeSelect = document.createElement("select");
+      typeSelect.className = "p-type";
+      for (const [value, label] of [
+        ["openai_compatible", "OpenAI-compatible (NVIDIA, Ollama, LM Studio, vLLM)"],
+        ["gemini", "Google Gemini native API"],
+      ]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        if ((row.type || "openai_compatible") === value) option.selected = true;
+        typeSelect.appendChild(option);
+      }
+      typeLabel.appendChild(typeSelect);
+      card.appendChild(typeLabel);
+
+      addInput("Base URL", "p-base", row.base_url || "");
+      addInput(
+        row.has_api_key ? "API key (saved - leave blank to keep)" : "API key",
+        "p-key",
+        "",
+        "password"
+      );
+      const keyInput = card.querySelector(".p-key");
+      keyInput.placeholder = row.has_api_key ? "Saved locally" : "Paste API key";
+      if (row.has_api_key) {
+        const clearLabel = document.createElement("label");
+        clearLabel.className = "check";
+        const clearInput = document.createElement("input");
+        clearInput.type = "checkbox";
+        clearInput.className = "p-clear";
+        clearLabel.append(clearInput, document.createTextNode(" Clear saved key"));
+        card.appendChild(clearLabel);
+      }
+      addInput("Models (comma-separated)", "p-models", (row.models || []).join(", "));
+      addInput("Display name (optional)", "p-display", row.display_name || "");
+      box.appendChild(card);
+    });
+  }
+
+  async function loadProviderSettings() {
+    const box = $("provider-forms");
+    try {
+      state.providerRows = await api("/api/v1/provider-settings");
+      renderProviderForms();
+    } catch (error) {
+      if (!handleAuthError(error)) {
+        box.textContent = error.message;
+      }
+    }
+  }
+
+  async function loadProviderDescriptors() {
+    const box = $("provider-descriptors");
+    box.textContent = "";
+    try {
+      const providers = await api("/api/v1/providers");
+      for (const provider of providers) {
+        const card = document.createElement("div");
+        card.className = "card";
+        const title = document.createElement("h3");
+        title.textContent = provider.display_name || provider.provider_id;
+        card.appendChild(title);
+        for (const text of [
+          "id: " + provider.provider_id,
+          "type: " + provider.provider_type + " v" + provider.adapter_version,
+          "endpoint: " + provider.endpoint_kind + (provider.endpoint_host ? " @ " + provider.endpoint_host : ""),
+        ]) {
+          const line = document.createElement("div");
+          line.className = "line";
+          line.textContent = text;
+          card.appendChild(line);
+        }
+        box.appendChild(card);
+      }
+    } catch (error) {
+      if (!handleAuthError(error)) box.textContent = error.message;
+    }
+  }
+
+  async function saveProviderSettings() {
+    const cards = [...document.querySelectorAll(".provider-card")];
+    const providers = cards.map((card) => {
+      const entry = {
+        name: card.querySelector(".p-name").value.trim(),
+        type: card.querySelector(".p-type").value,
+        base_url: card.querySelector(".p-base").value.trim(),
+        models: card.querySelector(".p-models").value.split(",").map((item) => item.trim()).filter(Boolean),
+      };
+      const display = card.querySelector(".p-display").value.trim();
+      if (display) entry.display_name = display;
+      const key = card.querySelector(".p-key").value.trim();
+      const clear = card.querySelector(".p-clear");
+      if (clear && clear.checked) entry.clear_api_key = true;
+      else if (key) entry.api_key = key;
+      return entry;
+    });
+    setProviderStatus("Saving...");
+    $("save-providers").disabled = true;
+    try {
+      state.providerRows = await api("/api/v1/provider-settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ providers }),
+      });
+      renderProviderForms();
+      setProviderStatus("Saved. Providers are ready.");
+      await Promise.all([loadHealth(), loadModels(), loadProviderDescriptors()]);
+    } catch (error) {
+      if (!handleAuthError(error)) setProviderStatus(error.message, true);
+    } finally {
+      $("save-providers").disabled = false;
+    }
+  }
+
+  function renderConversations(items) {
+    const list = $("conversations");
+    list.textContent = "";
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "conversation";
+      const open = document.createElement("button");
+      open.className = "open" + (item.session_id === state.sessionId ? " active" : "");
+      open.textContent = item.title || ("Conversation " + item.session_id.slice(0, 8));
+      open.title = open.textContent;
+      open.addEventListener("click", () => openConversation(item.session_id));
+      const remove = document.createElement("button");
+      remove.className = "remove";
+      remove.textContent = "x";
+      remove.title = "Delete conversation";
+      remove.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        if (!confirm("Delete this conversation and its messages?")) return;
+        try {
+          await api("/conversations/" + item.session_id, { method: "DELETE" });
+          if (state.sessionId === item.session_id) newConversation();
+          await loadConversations();
+        } catch (error) {
+          if (!handleAuthError(error)) alert(error.message);
+        }
+      });
+      row.append(open, remove);
+      list.appendChild(row);
+    }
+  }
+
+  async function loadConversations() {
+    try {
+      const data = await api("/conversations?limit=100");
+      renderConversations(data.items || []);
+    } catch (error) {
+      if (!handleAuthError(error)) renderConversations([]);
+    }
+  }
+
+  async function openConversation(id) {
+    try {
+      const data = await api("/conversations/" + id);
+      state.sessionId = data.session_id;
+      state.messages = (data.messages || []).map((message) => ({
+        role: message.role,
+        content: message.content,
+      }));
+      renderMessages();
+      await loadConversations();
+    } catch (error) {
+      if (!handleAuthError(error)) alert(error.message);
+    }
+  }
+
+  function newConversation() {
+    state.sessionId = null;
+    state.messages = [];
+    renderMessages();
+    loadConversations();
+  }
+
+  async function ensureConversation(firstText) {
+    if (state.sessionId) return state.sessionId;
+    const data = await api("/conversations", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: firstText.slice(0, 80) || null }),
+    });
+    state.sessionId = data.session_id;
+    await loadConversations();
+    return state.sessionId;
+  }
+
+  function appendEvent(event) {
+    const list = $("events");
+    const item = document.createElement("div");
+    item.className = "event-item";
+    const type = document.createElement("div");
+    type.className = "event-type";
+    type.textContent = event.type || event.event_type || "event";
+    const time = document.createElement("div");
+    time.className = "event-time";
+    time.textContent = event.occurred_at || event.ts || event.created_at || "";
+    const body = document.createElement("div");
+    body.className = "event-body";
+    const data = event.data || event.payload || event;
+    try { body.textContent = JSON.stringify(data, null, 2); }
+    catch (_) { body.textContent = String(data); }
+    item.append(type, time, body);
+    list.prepend(item);
+    while (list.children.length > 100) list.lastChild.remove();
+  }
+
+  async function loadEvents() {
+    const list = $("events");
+    list.textContent = "";
+    try {
+      const events = await api("/api/v1/events");
+      for (const event of events.slice(-50).reverse()) appendEvent(event);
+    } catch (error) {
+      if (!handleAuthError(error)) list.textContent = error.message;
+    }
+  }
+
+  function closeSocket() {
+    if (state.socket) {
+      state.socket.onclose = null;
+      state.socket.close();
+      state.socket = null;
+    }
+  }
+
+  async function connectEventsSocket() {
+    closeSocket();
+    try {
+      const ticket = await api("/api/v1/ws-ticket", { method: "POST" });
+      const scheme = location.protocol === "https:" ? "wss://" : "ws://";
+      const socket = new WebSocket(scheme + location.host + "/ws/events", [
+        ticket.events_subprotocol,
+        ticket.ticket_subprotocol,
+      ]);
+      state.socket = socket;
+      socket.onmessage = (message) => {
+        try {
+          const event = JSON.parse(message.data);
+          if (event.type === "keepalive") return;
+          appendEvent(event);
+        } catch (_) { /* ignore malformed frames */ }
+      };
+      socket.onclose = () => {
+        if (state.socket === socket) state.socket = null;
+      };
+    } catch (error) {
+      handleAuthError(error);
+    }
+  }
+
+  function setRunControls(running) {
+    $("send").disabled = running;
+    $("input").disabled = running;
+    $("cancel").hidden = !running;
+    $("cancel").disabled = false;
+    state.sending = running;
+  }
+
+  function handleRunEvent(event, assistant, context) {
+    const data = event.data || {};
+    if (event.type === "run.delta") {
+      context.text += data.delta || "";
+      assistant.textContent = context.text;
+      scrollMessages();
+      return;
+    }
+    if (event.type === "run.completed") {
+      if (typeof data.content === "string" && data.content) context.text = data.content;
+      assistant.textContent = context.text;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const usage = data.usage && Object.keys(data.usage).length
+        ? " | usage: " + JSON.stringify(data.usage) : "";
+      meta.textContent = "Completed" + (data.provider_id ? " | " + data.provider_id : "")
+        + (data.model_id ? " / " + data.model_id : "") + usage;
+      assistant.appendChild(meta);
+      scrollMessages();
+      return;
+    }
+    if (event.type === "run.failed" || event.type === "run.timed_out" || event.type === "run.cancelled") {
+      if (typeof data.partial_content === "string" && data.partial_content) {
+        context.text = data.partial_content;
+      }
+      assistant.textContent = context.text;
+      assistant.classList.add("error");
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = event.type === "run.cancelled"
+        ? "Cancelled"
+        : "Error: " + (data.message || data.code || event.type);
+      assistant.appendChild(meta);
+      scrollMessages();
+    }
+  }
+
+  async function saveConversationMessage(role, content) {
+    if (!state.sessionId || !content) return;
+    try {
+      await api("/conversations/" + state.sessionId + "/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ role, content }),
+      });
+    } catch (error) {
+      if (!handleAuthError(error)) console.warn("Message was not saved:", error.message);
+    }
+  }
+
+  async function sendMessage() {
+    const input = $("input");
+    const text = input.value.trim();
+    if (!text || state.sending) return;
+    const selected = $("model").value;
+    const model = selected === "-1" ? null : state.models[Number(selected)];
+    if (selected !== "-1" && !model) {
+      alert("The selected model is no longer available. Reconnect or choose another model.");
+      return;
+    }
+
+    setRunControls(true);
+    try {
+      await ensureConversation(text);
+      await saveConversationMessage("user", text);
+      state.messages.push({ role: "user", content: text });
+      appendMessage("user", text);
+      input.value = "";
+
+      const assistant = appendMessage("assistant", "");
+      const context = { text: "" };
+      const body = {
+        operation: "chat",
+        messages: state.messages.map((message) => ({
+          role: message.role,
+          content: [{ type: "text", text: message.content }],
+        })),
+        options: {},
+        stream: $("streaming").checked,
+      };
+      if (model) {
+        body.provider_id = model.provider_id;
+        body.model_id = model.model_id;
+      }
+
+      const key = (crypto.randomUUID && crypto.randomUUID())
+        || (Date.now().toString(36) + Math.random().toString(36).slice(2));
+      const run = await api("/api/v1/runs", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Idempotency-Key": key,
+        },
+        body: JSON.stringify(body),
+      });
+      state.currentRun = run;
+
+      const response = await fetch(run.events_url, { headers: authHeaders() });
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(errorText || ("Event stream failed (HTTP " + response.status + ")"));
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        buffer += decoder.decode(part.value, { stream: true }).replace(/\r/g, "");
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary !== -1) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const dataLines = block.split("\n")
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trim());
+          if (dataLines.length) {
+            try {
+              handleRunEvent(JSON.parse(dataLines.join("\n")), assistant, context);
+            } catch (_) { /* ignore malformed event */ }
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+
+      if (context.text) {
+        state.messages.push({ role: "assistant", content: context.text });
+        await saveConversationMessage("assistant", context.text);
+      }
+    } catch (error) {
+      if (handleAuthError(error)) {
+        appendMessage("assistant", "Authentication required. Enter your client token and connect.");
+      } else {
+        const failure = appendMessage("assistant", "Error: " + error.message);
+        failure.classList.add("error");
+      }
+    } finally {
+      state.currentRun = null;
+      setRunControls(false);
+      input.focus();
+      await loadConversations();
+    }
+  }
+
+  async function cancelRun() {
+    if (!state.currentRun) return;
+    $("cancel").disabled = true;
+    try {
+      await api(state.currentRun.cancel_url, { method: "POST" });
+    } catch (error) {
+      if (!handleAuthError(error)) alert(error.message);
+    } finally {
+      $("cancel").disabled = false;
+    }
+  }
+
+  async function refreshAll() {
+    await loadHealth();
+    await Promise.all([
+      loadModels(),
+      loadProviderSettings(),
+      loadProviderDescriptors(),
+      loadConversations(),
+      loadEvents(),
+    ]);
+    await connectEventsSocket();
+  }
+
+  $("composer").addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendMessage();
+  });
+  $("input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      sendMessage();
+    }
+  });
+  $("new-chat").addEventListener("click", newConversation);
+  $("cancel").addEventListener("click", cancelRun);
+  $("save-providers").addEventListener("click", saveProviderSettings);
+  $("connect").addEventListener("click", async () => {
+    state.token = $("token").value.trim();
+    if (state.token) sessionStorage.setItem("jarvis_token", state.token);
+    else sessionStorage.removeItem("jarvis_token");
+    await refreshAll();
+  });
+  document.querySelectorAll(".preset").forEach((button) => {
+    button.addEventListener("click", () => {
+      const preset = PRESETS[button.dataset.preset];
+      if (!preset) return;
+      if (state.providerRows.some((row) => row.name === preset.name)) {
+        setProviderStatus("Provider '" + preset.name + "' already exists; edit it below.", true);
+        return;
+      }
+      state.providerRows.push({ ...preset, models: [...preset.models] });
+      renderProviderForms();
+      setProviderStatus("Added " + preset.name + ". Paste any required API key and save.");
+    });
+  });
+  document.querySelectorAll(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
+      document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
+      tab.classList.add("active");
+      const panel = $("panel-" + tab.dataset.tab);
+      if (panel) panel.classList.add("active");
+    });
+  });
+
+  $("token").value = state.token;
+  renderMessages();
+  refreshAll();
+  setInterval(loadHealth, 10000);
+})();
+</script>
+</body>
+</html>

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarvis"
-version = "0.1.0"
-description = "JARVIS personal AI assistant - Phase 0 core: provider registry, model routing, event bus, HTTP/WebSocket API"
+version = "1.0.0"
+description = "JARVIS local-first AI assistant with native Windows desktop app, streaming chat and provider setup"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
@@ -24,12 +24,22 @@ dev = [
     # imports; declaring it keeps that coverage collected instead of silently skipped.
     "hypothesis>=6",
 ]
+desktop = [
+    "PySide6-Essentials>=6.6",
+]
+build = [
+    "pyinstaller>=6",
+    "PySide6-Essentials>=6.6",
+]
 
 [tool.setuptools]
 package-dir = { "" = "backend" }
 
 [tool.setuptools.packages.find]
 where = ["backend"]
+
+[tool.setuptools.package-data]
+jarvis = ["web/*.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["backend", "backend/tests"]
