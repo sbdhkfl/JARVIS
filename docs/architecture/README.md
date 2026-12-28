@@ -44,7 +44,22 @@ The existing `EventBus` is process-local, non-durable and drops newest on queue 
 - Provider and tool interfaces are internal versioned contracts and have adapter conformance tests.
 - Additive optional fields are preferred; behavior changes require migration/deprecation notes. Unknown fields are rejected at trust boundaries unless a specific extension point permits them.
 - Use stable IDs, UTC timestamps, normalized error codes, correlation IDs and explicit capability values.
-- See [`../api/v1.md`](../api/v1.md), [`provider-contract.md`](provider-contract.md), [`data-model.md`](data-model.md), [`security.md`](security.md), [`agent-protocol.md`](agent-protocol.md), and the evidence-based [`implementation-review.md`](implementation-review.md). The modular-monolith decision is recorded in [`../decisions/ADR-007-modular-monolith.md`](../decisions/ADR-007-modular-monolith.md).
+- See [`../api/v1.md`](../api/v1.md), [`mark-vii.md`](mark-vii.md) (implementation deep dive for v2.0.0), [`provider-contract.md`](provider-contract.md), [`data-model.md`](data-model.md), [`security.md`](security.md), [`agent-protocol.md`](agent-protocol.md), and the evidence-based [`implementation-review.md`](implementation-review.md). The modular-monolith decision is recorded in [`../decisions/ADR-007-modular-monolith.md`](../decisions/ADR-007-modular-monolith.md).
+
+### 5.1 Mark VII implementation map (v2.0.0)
+
+| Module | Responsibility |
+|---|---|
+| `assistant.py` | Agentic chat orchestrator: context assembly (memory + RAG), streaming, tool loop, approvals, cancellation, persistence |
+| `tools.py` | Tool registry + 11 tools with JSON-schema arguments, risk tiers and guards |
+| `agents.py` | Built-in specialists + custom agent registry |
+| `knowledge.py` | Tokenizer, paragraph-aware chunker, BM25 ranker |
+| `automation.py` | Scheduled automations (`once` / `interval` / `daily`) and background scheduler |
+| `export.py` | Markdown / JSON exports of conversations and workspace data |
+| `storage.py` | SQLite schema v2 (memories, knowledge, custom agents, tasks, message metadata) |
+| `web/index.html` | Self-contained Mark VII cockpit (Command Center, Conversations, Agents, Knowledge, Memory, Automations, Artifacts, Settings) |
+
+Details, data flow and security controls: [`mark-vii.md`](mark-vii.md).
 
 ## 6. Cross-platform requirements
 

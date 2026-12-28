@@ -46,3 +46,25 @@ retention, replay), T-104 (streaming in the real adapter, bounded transient retr
 estimates), T-117 R-1 (refuse a non-loopback bind), K-23, K-22.
 
 Not closed this round: T-115 (push unavailable), T-106/T-107 (React dashboard/Tauri shell), T-108-T-111 (voice/vision/agents/automation), live vendor verification of NVIDIA/Gemini calls. Native desktop shell, streaming chat via local stub, memory injection, onedir app and no-temp installer were verified (T-121/T-122).
+
+---
+
+## Mark VII (v2.0.0) — known limitations
+
+State as of 2026-12-28, after the Mark VII cockpit release. These are real, documented limits of
+the shipped code — not a wish list. Planned work is tracked in the roadmap of
+[`README.md`](README.md) and [`docs/BENCHMARK.md`](docs/BENCHMARK.md).
+
+| ID | Limitation | Impact | Planned fix |
+| --- | --- | --- | --- |
+| K-40 | MCP client exists only in the native desktop shell (stdio) | The web core cannot call MCP servers; its tools are the 11 built-ins | Expose the MCP registry through `/api/v1` and the cockpit tool catalog |
+| K-41 | No voice in the web cockpit | Push-to-talk / speak replies live in the desktop shell (Windows speech; STT unverified here, see K-29) | Web Speech API push-to-talk + TTS in the cockpit |
+| K-42 | `run_python` is not an OS sandbox | `python -I` in a fresh temp dir with reduced env and 10 s timeout, but the subprocess can still reach the network; disabled in frozen packaged builds. The high-risk approval gate is the control | Optional subprocess/Job Object or container isolation |
+| K-43 | Retrieval is BM25 only; knowledge has no incremental re-index | Good keyword recall with zero dependencies; paraphrased or semantic queries may be missed; editing a document means delete + re-add | Optional local embedding index alongside BM25; document update endpoint |
+| K-44 | Single-user by design | One bearer token, no accounts, roles or per-session ownership; loopback only (see K-20, K-24) | Out of scope for the personal cockpit |
+| K-45 | Artifacts have no version history | `workspace_write` overwrites a file in place; no snapshots or sharing links | Snapshot each write in SQLite and expose revisions |
+| K-46 | Automations are prompt schedules only | `once` / `interval` / `daily` runs; no event triggers (file change, webhook) and no visual workflow graph | Add a `watch` schedule type and trigger sources |
+| K-47 | Live vendor APIs not exercised in this environment | NVIDIA / Gemini / Ollama / LM Studio adapters are covered by mock-transport tests, the local OpenAI-compatible stub and a probe endpoint; a live vendor key was not used for verification | Run one live turn per vendor on a machine with keys |
+| K-48 | English-only, dark-only cockpit | No i18n framework or light theme | Add a string table and theme tokens if requested |
+| K-49 | No licence file in the repository | Others may not know under what terms they can reuse the code | Owner decision — MIT or Apache-2.0 recommended |
+| K-50 | Legacy unversioned routes remain (see K-14) | `/chat`, `/conversations*`, `/providers`, `/health` coexist with `/api/v1` | Deprecation notice once clients have migrated |

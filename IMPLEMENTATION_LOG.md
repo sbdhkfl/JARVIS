@@ -1,5 +1,28 @@
 # Implementation log
 
+## 2026-12-28 — v2.0.0 Mark VII cockpit release
+
+- Agentic assistant orchestrator (`assistant.py`): SSE streaming with 14 typed events, tool loop
+  (max 5 steps), approvals (ask/auto, remember, timeout), cancellation, memory capture, RAG
+  context, persistence of tool trace/sources/memories/usage with each assistant message.
+- Tools (`tools.py`): 11 built-in tools with JSON-schema arguments, risk tiers, SSRF guards,
+  path-confined workspace access and `run_python` (temp dir, `-I`, 10 s timeout).
+- Agents (`agents.py`): 7 built-in specialists + custom agent CRUD.
+- Knowledge (`knowledge.py`): paragraph-aware chunking + BM25 ranking with `[K#]` citations.
+- Memory Vault: categories, pinning, search, deterministic "Remember that…" capture.
+- Automations (`automation.py`): once/interval/daily scheduler with run-now and status tracking.
+- Artifacts: workspace list/read/delete API with traversal protection.
+- Export (`export.py`), stats, tools and probe endpoints; storage migration 2 (additive).
+- Mark VII cockpit rebuilt as a single self-contained `web/index.html` (~324 KB): Command
+  Center, Conversations (compare, approvals, trace, citations, deep links), Agents + builder,
+  Knowledge, Memory Vault, Automations + builder, Artifacts + preview, Settings (providers,
+  probe, tools, health, exports), command palette (Ctrl+K), auth lock screen, responsive drawers.
+- Version bumped to 2.0.0 across package, pyproject, desktop shell and installer entry.
+- Docs: README, CHANGELOG, docs/api/v1.md, docs/BENCHMARK.md (17 projects researched, 10-peer
+  matrix), docs/architecture/mark-vii.md, docs/screenshots/ (30 captures), V2_TEST_REPORT.md.
+- Verification: ruff clean, mypy clean (36 files), 337 tests passing, headless Chrome UI run
+  with zero console errors across desktop/tablet/mobile, live approval + compare + auth flows.
+
 ## 2026-12-17 — v0.0.1 desktop app build
 
 - Native PySide6 desktop shell (Home/Chat/Memory/Settings) with in-process loopback backend.
