@@ -40,6 +40,10 @@ jobs:
   test:
     name: Test (Python ${{ matrix.python-version }} / ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # GitHub-hosted macOS arm64 runners are best-effort: they occasionally fail to be acquired
+    # ("not acquired by Runner of type hosted") because of capacity constraints. macOS failures
+    # are therefore tolerated so they cannot block a release; Linux and Windows remain required.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
