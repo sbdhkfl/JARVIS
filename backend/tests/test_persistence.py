@@ -64,10 +64,20 @@ def make_app(db_file: Path, provider: FakeProvider | None = None) -> TestClient:
 def test_migrations_create_schema(db_file: Path) -> None:
     store = SqliteStore(db_file)
     store.migrate()
-    assert store.schema_version() == 1
+    assert store.schema_version() == 2
     with sqlite3.connect(db_file) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"runs", "sessions", "messages", "schema_migrations"} <= tables
+    assert {
+        "runs",
+        "sessions",
+        "messages",
+        "schema_migrations",
+        "memories",
+        "knowledge_docs",
+        "knowledge_chunks",
+        "custom_agents",
+        "scheduled_tasks",
+    } <= tables
 
 
 def test_migrations_idempotent(db_file: Path) -> None:
@@ -76,18 +86,19 @@ def test_migrations_idempotent(db_file: Path) -> None:
     session = store.create_session("kept")
     store.migrate()
     assert store.get_session(session) is not None
-    assert store.schema_version() == 1
+    assert store.schema_version() == 2
 
 
 # P-3 --------------------------------------------------------------------------------
 def test_failed_migration_rolls_back(db_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     broken = ("CREATE TABLE half_done (id INTEGER)", "CREATE TABLE runs (this is not sql")
-    # Migration 2 is already pending on an empty file: it must fail and leave nothing behind.
+    # A fresh file so the broken migration is always pending, whatever earlier tests applied.
+    fresh = db_file.with_name("failed-migration.db")
     monkeypatch.setattr("jarvis.storage._MIGRATIONS", ((1, ()), (2, broken)))
-    store = SqliteStore(db_file)
+    store = SqliteStore(fresh)
     with pytest.raises(StoreError, match="migration 2"):
         store.migrate()
-    with sqlite3.connect(db_file) as db:
+    with sqlite3.connect(fresh) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations")]
     assert "half_done" not in tables

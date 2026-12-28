@@ -273,7 +273,7 @@ class McpClient:
                 {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "JARVIS", "version": "1.0.0"},
+                    "clientInfo": {"name": "JARVIS", "version": "2.0.0"},
                 },
                 timeout=20.0,
             )

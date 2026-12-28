@@ -105,7 +105,7 @@ def _create_app(settings: Any) -> Any:
 class NavRail(QWidget):
     navigate = Signal(str)
 
-    def __init__(self, version: str = "1.0.0") -> None:
+    def __init__(self, version: str = "2.0.0") -> None:
         super().__init__()
         self.setObjectName("navRail")
         self.setFixedWidth(216)
@@ -216,7 +216,7 @@ class MainWindow(QMainWindow):
         root_layout.setSpacing(0)
         self.setCentralWidget(root)
 
-        version = "1.0.0"
+        version = "2.0.0"
         try:
             version = str(api.health().get("version") or version)
         except Exception:

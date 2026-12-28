@@ -25,5 +25,5 @@ def capture_screen_jpeg(max_width: int = 1440, quality: int = 72) -> dict[str, s
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     if not pixmap.save(buffer, "JPG", quality):
         raise RuntimeError("Could not encode the screen capture.")
-    encoded = base64.b64encode(bytes(buffer.data())).decode("ascii")  # type: ignore[call-overload]
+    encoded = base64.b64encode(bytes(buffer.data())).decode("ascii")
     return {"mime_type": "image/jpeg", "data": encoded}

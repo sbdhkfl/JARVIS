@@ -75,6 +75,87 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
             "CREATE INDEX messages_session ON messages(session_id, seq)",
         ),
     ),
+    (
+        2,
+        (
+            # Mark VII: rich conversations, long-term memory, local knowledge, custom agents
+            # and scheduled automations. Additive only: v1 databases upgrade in place.
+            "ALTER TABLE sessions ADD COLUMN agent_id TEXT NOT NULL DEFAULT 'jarvis'",
+            "ALTER TABLE sessions ADD COLUMN model_id TEXT",
+            "ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE messages ADD COLUMN metadata TEXT",
+            """
+            CREATE TABLE memories (
+                memory_id TEXT PRIMARY KEY,
+                content TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'fact',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'manual',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX memories_pinned ON memories(pinned, updated_at)",
+            """
+            CREATE TABLE knowledge_docs (
+                doc_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'manual',
+                mime TEXT,
+                chars INTEGER NOT NULL DEFAULT 0,
+                chunks INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE knowledge_chunks (
+                chunk_id TEXT PRIMARY KEY,
+                doc_id TEXT NOT NULL REFERENCES knowledge_docs(doc_id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                UNIQUE (doc_id, seq)
+            )
+            """,
+            "CREATE INDEX knowledge_chunks_doc ON knowledge_chunks(doc_id, seq)",
+            """
+            CREATE TABLE custom_agents (
+                agent_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                tagline TEXT NOT NULL DEFAULT '',
+                system_prompt TEXT NOT NULL,
+                tools TEXT NOT NULL DEFAULT '[]',
+                icon TEXT NOT NULL DEFAULT 'bot',
+                accent TEXT NOT NULL DEFAULT '#f5c451',
+                temperature REAL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE scheduled_tasks (
+                task_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                agent_id TEXT NOT NULL DEFAULT 'jarvis',
+                model_id TEXT,
+                schedule_type TEXT NOT NULL,
+                schedule_at TEXT,
+                every_minutes INTEGER,
+                time_of_day TEXT,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                next_run_at TEXT,
+                last_run_at TEXT,
+                last_status TEXT,
+                last_result TEXT,
+                run_count INTEGER NOT NULL DEFAULT 0
+            )
+            """,
+            "CREATE INDEX scheduled_tasks_due ON scheduled_tasks(enabled, next_run_at)",
+        ),
+    ),
 )
 
 
@@ -258,12 +339,19 @@ class SqliteStore:
         return events[-limit:]
 
     # ---------------------------------------------------------------- conversations
-    def create_session(self, title: str | None = None) -> str:
+    def create_session(
+        self,
+        title: str | None = None,
+        *,
+        agent_id: str = "jarvis",
+        model_id: str | None = None,
+    ) -> str:
         session_id = _new_id()
         now = _now()
         self._write(
-            "INSERT INTO sessions (session_id, title, created_at, updated_at) VALUES (?,?,?,?)",
-            (session_id, title, now, now),
+            "INSERT INTO sessions (session_id, title, created_at, updated_at, agent_id, model_id) "
+            "VALUES (?,?,?,?,?,?)",
+            (session_id, title, now, now, agent_id, model_id),
         )
         return session_id
 
@@ -276,6 +364,26 @@ class SqliteStore:
             ).fetchall()
         return [dict(row) for row in rows], total
 
+    def list_sessions_detailed(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        """Conversation list for the cockpit: pinned first, with preview and message count."""
+        with closing(self._open()) as db:
+            total = int(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
+            rows = db.execute(
+                "SELECT s.*, "
+                "(SELECT COUNT(*) FROM messages m WHERE m.session_id = s.session_id) AS message_count, "
+                "(SELECT m.content FROM messages m WHERE m.session_id = s.session_id "
+                " ORDER BY m.seq DESC LIMIT 1) AS last_message "
+                "FROM sessions s ORDER BY s.pinned DESC, s.updated_at DESC, s.session_id LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            last = item.get("last_message")
+            item["last_message"] = (str(last)[:180] if last is not None else None)
+            items.append(item)
+        return items, total
+
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         with closing(self._open()) as db:
             row = db.execute(
@@ -284,14 +392,16 @@ class SqliteStore:
             if row is None:
                 return None
             session: dict[str, Any] = dict(row)
-            session["messages"] = [
-                dict(message)
-                for message in db.execute(
-                    "SELECT message_id, seq, role, content, created_at FROM messages "
-                    "WHERE session_id = ? ORDER BY seq",
-                    (session_id,),
-                )
-            ]
+            messages: list[dict[str, Any]] = []
+            for message in db.execute(
+                "SELECT message_id, seq, role, content, created_at, metadata FROM messages "
+                "WHERE session_id = ? ORDER BY seq",
+                (session_id,),
+            ):
+                entry = dict(message)
+                entry["metadata"] = _loads(entry.get("metadata"))
+                messages.append(entry)
+            session["messages"] = messages
         return session
 
     def rename_session(self, session_id: str, title: str | None) -> None:
@@ -300,11 +410,50 @@ class SqliteStore:
             (title, _now(), session_id),
         )
 
+    def update_session(
+        self,
+        session_id: str,
+        *,
+        title: str | None | object = ...,
+        agent_id: str | object = ...,
+        model_id: str | None | object = ...,
+        pinned: bool | object = ...,
+    ) -> None:
+        """Update the provided conversation fields without touching the others."""
+        fields: list[str] = []
+        params: list[Any] = []
+        if title is not ...:
+            fields.append("title = ?")
+            params.append(title)
+        if agent_id is not ...:
+            fields.append("agent_id = ?")
+            params.append(agent_id)
+        if model_id is not ...:
+            fields.append("model_id = ?")
+            params.append(model_id)
+        if pinned is not ...:
+            fields.append("pinned = ?")
+            params.append(1 if pinned else 0)
+        if not fields:
+            return
+        fields.append("updated_at = ?")
+        params.append(_now())
+        params.append(session_id)
+        self._write(f"UPDATE sessions SET {', '.join(fields)} WHERE session_id = ?", tuple(params))
+
     def delete_session(self, session_id: str) -> None:
         # ON DELETE CASCADE removes the messages with it (P-7).
         self._write("DELETE FROM sessions WHERE session_id = ?", (session_id,))
 
-    def add_message(self, session_id: str, role: str, content: str) -> dict[str, Any]:
+    def add_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        *,
+        metadata: dict[str, Any] | None = None,
+        touch: bool = True,
+    ) -> dict[str, Any]:
         message_id = _new_id()
         now = _now()
         with closing(self._open()) as db:
@@ -323,13 +472,15 @@ class SqliteStore:
                     ).fetchone()[0]
                 )
                 db.execute(
-                    "INSERT INTO messages (message_id, session_id, seq, role, content, created_at) "
-                    "VALUES (?,?,?,?,?,?)",
-                    (message_id, session_id, seq, role, content, now),
+                    "INSERT INTO messages (message_id, session_id, seq, role, content, created_at, "
+                    "metadata) VALUES (?,?,?,?,?,?,?)",
+                    (message_id, session_id, seq, role, content, now, _dumps(metadata)),
                 )
-                db.execute(
-                    "UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, session_id)
-                )
+                if touch:
+                    db.execute(
+                        "UPDATE sessions SET updated_at = ? WHERE session_id = ?",
+                        (now, session_id),
+                    )
                 db.execute("COMMIT")
             except sqlite3.Error as exc:
                 db.execute("ROLLBACK")
@@ -340,7 +491,367 @@ class SqliteStore:
             "role": role,
             "content": content,
             "created_at": now,
+            "metadata": metadata,
         }
+
+    # ---------------------------------------------------------------- long-term memory
+    def list_memories(self, limit: int = 500) -> list[dict[str, Any]]:
+        with closing(self._open()) as db:
+            rows = db.execute(
+                "SELECT * FROM memories ORDER BY pinned DESC, updated_at DESC LIMIT ?",
+                (max(1, min(limit, 5000)),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_memory(self, memory_id: str) -> dict[str, Any] | None:
+        with closing(self._open()) as db:
+            row = db.execute("SELECT * FROM memories WHERE memory_id = ?", (memory_id,)).fetchone()
+        return None if row is None else dict(row)
+
+    def add_memory(
+        self,
+        content: str,
+        *,
+        category: str = "fact",
+        pinned: bool = False,
+        source: str = "manual",
+    ) -> dict[str, Any]:
+        memory_id = _new_id()
+        now = _now()
+        self._write(
+            "INSERT INTO memories (memory_id, content, category, pinned, source, created_at, "
+            "updated_at) VALUES (?,?,?,?,?,?,?)",
+            (memory_id, content, category, 1 if pinned else 0, source, now, now),
+        )
+        return {
+            "memory_id": memory_id,
+            "content": content,
+            "category": category,
+            "pinned": 1 if pinned else 0,
+            "source": source,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+    def update_memory(
+        self,
+        memory_id: str,
+        *,
+        content: str | object = ...,
+        category: str | object = ...,
+        pinned: bool | object = ...,
+    ) -> dict[str, Any] | None:
+        fields: list[str] = []
+        params: list[Any] = []
+        if content is not ...:
+            fields.append("content = ?")
+            params.append(content)
+        if category is not ...:
+            fields.append("category = ?")
+            params.append(category)
+        if pinned is not ...:
+            fields.append("pinned = ?")
+            params.append(1 if pinned else 0)
+        if fields:
+            fields.append("updated_at = ?")
+            params.extend([_now(), memory_id])
+            self._write(f"UPDATE memories SET {', '.join(fields)} WHERE memory_id = ?", tuple(params))
+        return self.get_memory(memory_id)
+
+    def delete_memory(self, memory_id: str) -> bool:
+        with closing(self._open()) as db:
+            row = db.execute("DELETE FROM memories WHERE memory_id = ?", (memory_id,))
+        return row.rowcount > 0
+
+    def clear_memories(self) -> int:
+        with closing(self._open()) as db:
+            row = db.execute("DELETE FROM memories")
+        return row.rowcount
+
+    # ---------------------------------------------------------------- knowledge base
+    def create_doc(
+        self,
+        title: str,
+        *,
+        source: str = "manual",
+        mime: str | None = None,
+        chunks: list[str],
+    ) -> dict[str, Any]:
+        doc_id = _new_id()
+        now = _now()
+        chars = sum(len(chunk) for chunk in chunks)
+        with closing(self._open()) as db:
+            try:
+                db.execute("BEGIN")
+                db.execute(
+                    "INSERT INTO knowledge_docs (doc_id, title, source, mime, chars, chunks, "
+                    "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (doc_id, title, source, mime, chars, len(chunks), now, now),
+                )
+                for seq, chunk in enumerate(chunks, start=1):
+                    db.execute(
+                        "INSERT INTO knowledge_chunks (chunk_id, doc_id, seq, content) "
+                        "VALUES (?,?,?,?)",
+                        (_new_id(), doc_id, seq, chunk),
+                    )
+                db.execute("COMMIT")
+            except sqlite3.Error as exc:
+                db.execute("ROLLBACK")
+                raise StoreError(f"cannot store the document: {type(exc).__name__}") from None
+        return {
+            "doc_id": doc_id,
+            "title": title,
+            "source": source,
+            "mime": mime,
+            "chars": chars,
+            "chunks": len(chunks),
+            "created_at": now,
+            "updated_at": now,
+        }
+
+    def list_docs(self) -> list[dict[str, Any]]:
+        with closing(self._open()) as db:
+            rows = db.execute(
+                "SELECT * FROM knowledge_docs ORDER BY updated_at DESC, doc_id"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_doc(self, doc_id: str) -> bool:
+        with closing(self._open()) as db:
+            row = db.execute("DELETE FROM knowledge_docs WHERE doc_id = ?", (doc_id,))
+        return row.rowcount > 0
+
+    def list_chunks(self) -> list[dict[str, Any]]:
+        with closing(self._open()) as db:
+            rows = db.execute(
+                "SELECT c.chunk_id, c.doc_id, c.seq, c.content, d.title, d.source "
+                "FROM knowledge_chunks c JOIN knowledge_docs d ON d.doc_id = c.doc_id "
+                "ORDER BY d.created_at, c.seq"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    # ---------------------------------------------------------------- custom agents
+    def list_custom_agents(self) -> list[dict[str, Any]]:
+        with closing(self._open()) as db:
+            rows = db.execute(
+                "SELECT * FROM custom_agents ORDER BY created_at, agent_id"
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            entry = dict(row)
+            entry["tools"] = _loads(entry.get("tools")) or []
+            result.append(entry)
+        return result
+
+    def get_custom_agent(self, agent_id: str) -> dict[str, Any] | None:
+        with closing(self._open()) as db:
+            row = db.execute(
+                "SELECT * FROM custom_agents WHERE agent_id = ?", (agent_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        entry = dict(row)
+        entry["tools"] = _loads(entry.get("tools")) or []
+        return entry
+
+    def add_custom_agent(
+        self,
+        *,
+        name: str,
+        tagline: str,
+        system_prompt: str,
+        tools: list[str],
+        icon: str,
+        accent: str,
+        temperature: float | None,
+    ) -> dict[str, Any]:
+        agent_id = "custom-" + _new_id()[:12]
+        now = _now()
+        self._write(
+            "INSERT INTO custom_agents (agent_id, name, tagline, system_prompt, tools, icon, "
+            "accent, temperature, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                agent_id,
+                name,
+                tagline,
+                system_prompt,
+                _dumps(tools),
+                icon,
+                accent,
+                temperature,
+                now,
+                now,
+            ),
+        )
+        agent = self.get_custom_agent(agent_id)
+        if agent is None:  # pragma: no cover - write just succeeded
+            raise StoreError("cannot store the agent")
+        return agent
+
+    def update_custom_agent(
+        self,
+        agent_id: str,
+        *,
+        name: str | object = ...,
+        tagline: str | object = ...,
+        system_prompt: str | object = ...,
+        tools: list[str] | object = ...,
+        icon: str | object = ...,
+        accent: str | object = ...,
+        temperature: float | None | object = ...,
+    ) -> dict[str, Any] | None:
+        if self.get_custom_agent(agent_id) is None:
+            return None
+        fields: list[str] = []
+        params: list[Any] = []
+        for column, value in (
+            ("name", name),
+            ("tagline", tagline),
+            ("system_prompt", system_prompt),
+            ("icon", icon),
+            ("accent", accent),
+            ("temperature", temperature),
+        ):
+            if value is not ...:
+                fields.append(f"{column} = ?")
+                params.append(value)
+        if tools is not ...:
+            fields.append("tools = ?")
+            params.append(_dumps(tools))
+        if fields:
+            fields.append("updated_at = ?")
+            params.extend([_now(), agent_id])
+            self._write(
+                f"UPDATE custom_agents SET {', '.join(fields)} WHERE agent_id = ?", tuple(params)
+            )
+        return self.get_custom_agent(agent_id)
+
+    def delete_custom_agent(self, agent_id: str) -> bool:
+        with closing(self._open()) as db:
+            row = db.execute("DELETE FROM custom_agents WHERE agent_id = ?", (agent_id,))
+        return row.rowcount > 0
+
+    # ---------------------------------------------------------------- scheduled tasks
+    @staticmethod
+    def _task(row: sqlite3.Row) -> dict[str, Any]:
+        entry = dict(row)
+        entry["enabled"] = bool(entry.get("enabled"))
+        return entry
+
+    def list_tasks(self) -> list[dict[str, Any]]:
+        with closing(self._open()) as db:
+            rows = db.execute(
+                "SELECT * FROM scheduled_tasks ORDER BY created_at DESC, task_id"
+            ).fetchall()
+        return [self._task(row) for row in rows]
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        with closing(self._open()) as db:
+            row = db.execute(
+                "SELECT * FROM scheduled_tasks WHERE task_id = ?", (task_id,)
+            ).fetchone()
+        return None if row is None else self._task(row)
+
+    def add_task(
+        self,
+        *,
+        title: str,
+        prompt: str,
+        agent_id: str,
+        model_id: str | None,
+        schedule_type: str,
+        schedule_at: str | None,
+        every_minutes: int | None,
+        time_of_day: str | None,
+        next_run_at: str | None,
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        task_id = "task-" + _new_id()[:12]
+        now = _now()
+        self._write(
+            "INSERT INTO scheduled_tasks (task_id, title, prompt, agent_id, model_id, "
+            "schedule_type, schedule_at, every_minutes, time_of_day, enabled, created_at, "
+            "updated_at, next_run_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                task_id,
+                title,
+                prompt,
+                agent_id,
+                model_id,
+                schedule_type,
+                schedule_at,
+                every_minutes,
+                time_of_day,
+                1 if enabled else 0,
+                now,
+                now,
+                next_run_at,
+            ),
+        )
+        task = self.get_task(task_id)
+        if task is None:  # pragma: no cover
+            raise StoreError("cannot store the task")
+        return task
+
+    def update_task(self, task_id: str, values: dict[str, Any]) -> dict[str, Any] | None:
+        allowed = {
+            "title",
+            "prompt",
+            "agent_id",
+            "model_id",
+            "schedule_type",
+            "schedule_at",
+            "every_minutes",
+            "time_of_day",
+            "enabled",
+            "next_run_at",
+            "last_run_at",
+            "last_status",
+            "last_result",
+            "run_count",
+        }
+        fields: list[str] = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if key not in allowed:
+                raise StoreError("task field is not editable")
+            fields.append(f"{key} = ?")
+            params.append(1 if key == "enabled" and bool(value) else (0 if key == "enabled" else value))
+        if fields:
+            fields.append("updated_at = ?")
+            params.extend([_now(), task_id])
+            self._write(
+                f"UPDATE scheduled_tasks SET {', '.join(fields)} WHERE task_id = ?", tuple(params)
+            )
+        return self.get_task(task_id)
+
+    def delete_task(self, task_id: str) -> bool:
+        with closing(self._open()) as db:
+            row = db.execute("DELETE FROM scheduled_tasks WHERE task_id = ?", (task_id,))
+        return row.rowcount > 0
+
+    def due_tasks(self, now_iso: str) -> list[dict[str, Any]]:
+        with closing(self._open()) as db:
+            rows = db.execute(
+                "SELECT * FROM scheduled_tasks WHERE enabled = 1 AND next_run_at IS NOT NULL "
+                "AND next_run_at <= ? ORDER BY next_run_at LIMIT 20",
+                (now_iso,),
+            ).fetchall()
+        return [self._task(row) for row in rows]
+
+    # ---------------------------------------------------------------- cockpit stats
+    def stats(self) -> dict[str, int]:
+        with closing(self._open()) as db:
+            counts = {
+                "conversations": "SELECT COUNT(*) FROM sessions",
+                "messages": "SELECT COUNT(*) FROM messages",
+                "memories": "SELECT COUNT(*) FROM memories",
+                "documents": "SELECT COUNT(*) FROM knowledge_docs",
+                "chunks": "SELECT COUNT(*) FROM knowledge_chunks",
+                "tasks": "SELECT COUNT(*) FROM scheduled_tasks",
+                "custom_agents": "SELECT COUNT(*) FROM custom_agents",
+            }
+            return {key: int(db.execute(sql).fetchone()[0]) for key, sql in counts.items()}
 
     # ---------------------------------------------------------------- retention (P-8)
     def evict(self, run_days: float, message_days: float, session_days: float) -> int:

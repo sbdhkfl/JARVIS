@@ -1375,7 +1375,7 @@ class SettingsPage(QWidget):
         about_layout = QVBoxLayout(about_tab)
         about_layout.setContentsMargins(20, 20, 20, 20)
         about_layout.setSpacing(10)
-        about_title = QLabel("JARVIS Desktop 1.0.0")
+        about_title = QLabel("JARVIS Desktop 2.0.0")
         about_title.setStyleSheet("font-size: 18px; font-weight: 800;")
         about_layout.addWidget(about_title)
         about_layout.addWidget(

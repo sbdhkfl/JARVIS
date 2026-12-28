@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarvis"
-version = "1.0.0"
-description = "JARVIS local-first AI assistant with native Windows desktop app, streaming chat and provider setup"
+version = "2.0.0"
+description = "JARVIS Mark VII — local-first AI cockpit with streaming agent chat, RAG knowledge, memory vault, automations, artifacts and a native Windows desktop app"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

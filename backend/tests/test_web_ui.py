@@ -27,14 +27,30 @@ def test_dashboard_is_served_at_root_without_external_assets(tmp_path: Path) -> 
     assert "https://integrate.api.nvidia.com/v1" in html
     assert "https://generativelanguage.googleapis.com/v1beta" in html
     assert "http://localhost:11434/v1" in html
-    # Self-contained page: no CDN, no external script/link tags.
+    # Self-contained page: no CDN, no external script/stylesheet tags.
+    # The single <link> is an inline data: favicon (no network fetch).
     assert "<script src" not in html
-    assert "<link" not in html
-    # The page talks only to the implemented local API surface.
+    assert '<link rel="stylesheet"' not in html
+    assert html.count("<link") == 1
+    assert '<link rel="icon" href="data:image/svg+xml,' in html
+    assert html.count("<script") == 1
+    # The Mark VII cockpit talks to the implemented local API surface.
     assert "/api/v1/provider-settings" in html
-    assert "/api/v1/runs" in html
-    assert "/api/v1/ws-ticket" in html
-    assert "/conversations" in html
+    assert "/api/v1/assistant/chat" in html
+    assert "/api/v1/approvals/" in html
+    assert "/api/v1/agents" in html
+    assert "/api/v1/knowledge" in html
+    assert "/api/v1/memories" in html
+    assert "/api/v1/tasks" in html
+    assert "/api/v1/workspace" in html
+    assert "/api/v1/export" in html
+    assert "/api/v1/probe" in html
+    # Mark VII surface: the cockpit renders the HUD shell and core views.
+    assert "MARK VII" in html
+    assert "Command Center" in html
+    assert "Memory Vault" in html
+    assert "Automations" in html
+    assert "Artifacts" in html
 
 
 def test_dashboard_falls_back_to_pyinstaller_bundle_location(

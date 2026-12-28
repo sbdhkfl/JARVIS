@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 APP_NAME = "JARVIS"
-APP_VERSION = "1.0.0"
+APP_VERSION = "2.0.0"
 APP_DISPLAY = "JARVIS 1.0"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)

@@ -152,6 +152,14 @@ class Settings(BaseModel):
     retention_sessions_days: int = Field(default=90, ge=1)
     retention_sweep_hours: float = Field(default=24.0, gt=0)
 
+    # Mark VII: agent tool workspace, approvals, scheduler and optional SearxNG search backend.
+    # None = derive a workspace next to the database (or a temporary folder for in-memory apps).
+    workspace_dir: str | None = None
+    tool_approval_timeout: float = Field(default=180.0, gt=0)
+    scheduler_enabled: bool = True
+    scheduler_interval: float = Field(default=20.0, gt=0)
+    searxng_url: str | None = None
+
     @field_validator("client_token")
     @classmethod
     def _token_strength(cls, value: str | None) -> str | None:
@@ -214,6 +222,13 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             "JARVIS_RATE_LIMIT_PER_MINUTE and JARVIS_MAX_CONCURRENT_REQUESTS must be integers"
         ) from exc
 
+    searxng_raw = (env.get("JARVIS_SEARXNG_URL") or "").strip()
+    if searxng_raw:
+        try:
+            searxng_raw = validate_base_url(searxng_raw)
+        except ValueError as exc:
+            raise ConfigError(f"JARVIS_SEARXNG_URL is invalid: {exc}") from None
+
     try:
         return Settings(
             providers=tuple(providers),
@@ -227,6 +242,11 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             or str(_default_database_file(env)),
             providers_file=(env.get("JARVIS_PROVIDERS_FILE") or "").strip()
             or str(_default_providers_file(env)),
+            workspace_dir=(env.get("JARVIS_WORKSPACE_DIR") or "").strip()
+            or str(writable_state_dir(env) / "workspace"),
+            tool_approval_timeout=float(env.get("JARVIS_TOOL_APPROVAL_TIMEOUT") or "180"),
+            scheduler_enabled=(env.get("JARVIS_SCHEDULER") or "1").strip() != "0",
+            searxng_url=searxng_raw or None,
         )
     except ValidationError as exc:
         # Pydantic's default preview embeds the submitted value (T-118), which may be a URL
