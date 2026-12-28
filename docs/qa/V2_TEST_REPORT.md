@@ -49,6 +49,13 @@ environment could not see; they are fixed in the release:
 Verified locally with Hypothesis 6.179.0: the 26 adversarial tests pass and the full suite
 reports **339 passed**, matching the 339 tests collected in CI (`python -m pytest`).
 
+A second CI run (`52198470187`) went green for lint/type-check, docs, security and all three
+Windows test jobs, and surfaced one remaining cross-platform issue on Ubuntu and macOS:
+
+| CI failure | Root cause | Fix |
+|---|---|---|
+| 3 failures in `test_skills.py` on ubuntu/macOS: expected `'Permission denied'`, `'only http(s)'`, `'not allowed'`, got `'ERROR: desktop.X is only available on Windows.'` | `SkillManager.execute` rejected every `desktop.*` skill on non-Windows before consulting the approval callback or validating arguments, so the safety tests (approval denial, URL scheme check, allow-list, key allow-list) could not pass on other platforms | The blanket platform gate was removed from `execute()`. Windows-only steps (`list_windows`, `focus_window`, `type_text`, `press_keys`) now validate arguments and approvals first and only then report the platform limitation; `open_url` and `open_app` work cross-platform (`webbrowser` / `os.startfile`). Verified locally by simulating `sys.platform = "linux"` against the three scenarios |
+
 ## 3. Cockpit build
 
 - Source parts: `shell.html` + `style.css` + `app.js` + `part2b.js` + `part3.js` + `part4.js`.

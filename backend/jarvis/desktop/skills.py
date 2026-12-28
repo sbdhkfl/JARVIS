@@ -169,9 +169,9 @@ def parse_tool_call(content: str) -> dict[str, Any] | None:
     return {"tool": tool.strip(), "arguments": arguments}
 
 
-_WIN32_ONLY_TOOLS = frozenset(
-    name for name in BUILTIN_TOOLS if name.startswith("desktop.")
-)
+def _windows_only(name: str) -> str:
+    """Error text for skills that need the Windows user32/clipboard APIs."""
+    return f"ERROR: {name} is only available on Windows."
 
 
 def _safe_server_prefix(name: str) -> str:
@@ -632,8 +632,6 @@ class SkillManager:
         if not self.has_tool(name):
             return f"ERROR: unknown skill {name!r}."
         args = arguments if isinstance(arguments, dict) else {}
-        if sys.platform != "win32" and name in _WIN32_ONLY_TOOLS:
-            return f"ERROR: {name} is only available on Windows."
         description = (
             BUILTIN_TOOLS[name]["description"]
             if name in BUILTIN_TOOLS
@@ -658,6 +656,8 @@ class SkillManager:
 
     def _execute_builtin(self, name: str, args: dict[str, Any], foreground: int) -> str:
         if name == "desktop.list_windows":
+            if sys.platform != "win32":
+                return _windows_only(name)
             windows = _enum_windows()
             titles = [title for _, title in windows[:50]]
             return "\n".join(titles) if titles else "No visible windows."
@@ -665,6 +665,8 @@ class SkillManager:
             needle = str(args.get("title") or "").strip().lower()
             if not needle:
                 return "ERROR: title is required."
+            if sys.platform != "win32":
+                return _windows_only(name)
             for hwnd, title in _enum_windows():
                 if needle in title.lower():
                     user32 = _user32()
@@ -699,6 +701,8 @@ class SkillManager:
                 return "ERROR: text is required."
             if len(text) > 4000:
                 return "ERROR: text is too long (max 4000 characters)."
+            if sys.platform != "win32":
+                return _windows_only(name)
             _restore_window(foreground)
             time.sleep(0.25)
             _clipboard().setText(text)
@@ -722,6 +726,8 @@ class SkillManager:
                     return f"ERROR: key {part!r} is not allowed."
             if key_vk is None:
                 return "ERROR: a non-modifier key is required."
+            if sys.platform != "win32":
+                return _windows_only(name)
             _restore_window(foreground)
             time.sleep(0.25)
             _tap_key(key_vk, modifiers)
