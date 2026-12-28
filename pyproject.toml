@@ -19,7 +19,7 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "ruff>=0.17",
-    "mypy>=1.11",
+    "mypy>=2.4.1",
     # Property tests in test_phase1_adversarial.py are defined only when Hypothesis
     # imports; declaring it keeps that coverage collected instead of silently skipped.
     "hypothesis>=6",
