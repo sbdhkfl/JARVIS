@@ -1,4 +1,4 @@
-# Build the permanent onedir app, portable ZIP and JARVIS-Setup-1.0.exe installer.
+# Build the permanent onedir app, portable ZIP and JARVIS-Setup-<version>.exe installer.
 param([switch]$Clean)
 
 $ErrorActionPreference = "Stop"

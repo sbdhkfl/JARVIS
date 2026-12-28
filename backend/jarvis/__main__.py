@@ -40,6 +40,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--reload", action="store_true", help="auto-reload on code changes")
     parser.add_argument(
+        "--app",
+        action="store_true",
+        help="open the cockpit as a native desktop app window (Edge/Chrome app mode)",
+    )
+    parser.add_argument(
         "--open-browser", action="store_true", help="open the dashboard in the default browser"
     )
     parser.add_argument(
@@ -170,6 +175,7 @@ def _launch_desktop_window(browser_url: str, fallback_url: str) -> None:
         browser,
         f"--app={browser_url}",
         f"--user-data-dir={profile}",
+        "--window-size=1440,940",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-background-mode",
@@ -201,7 +207,9 @@ def _launch_desktop_window(browser_url: str, fallback_url: str) -> None:
         os._exit(0)
 
 
-def _schedule_browser(url: str, *, token: str | None = None) -> None:
+def _schedule_browser(
+    url: str, *, token: str | None = None, app_window: bool = False
+) -> None:
     browser_url = f"{url}#token={token}" if token else url
     parts = urlsplit(url)
     server_host = parts.hostname or "127.0.0.1"
@@ -211,7 +219,7 @@ def _schedule_browser(url: str, *, token: str | None = None) -> None:
         if not _wait_for_server(server_host, server_port):
             _report_error("JARVIS did not start in time. Check the JARVIS log and try again.")
             return
-        if getattr(sys, "frozen", False):
+        if app_window or getattr(sys, "frozen", False):
             _launch_desktop_window(browser_url, url)
             return
         try:
@@ -240,9 +248,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.reload and frozen:
         _report_error("--reload is not supported in the packaged executable")
         return 2
+    app_window = bool(args.app) and not args.no_browser
     token_generated: str | None = None
     if (
-        frozen
+        (frozen or app_window)
         and os.environ.get("JARVIS_DEV", "").strip() != "1"
         and not (os.environ.get("JARVIS_CLIENT_TOKEN") or "").strip()
     ):
@@ -273,8 +282,8 @@ def main(argv: list[str] | None = None) -> int:
                 "A per-run client token was generated; the app window receives it automatically.",
                 file=sys.stderr,
             )
-    if not args.no_browser and (frozen or args.open_browser):
-        _schedule_browser(url, token=token_generated)
+    if not args.no_browser and (frozen or app_window or args.open_browser):
+        _schedule_browser(url, token=token_generated, app_window=app_window)
 
     import uvicorn
 

@@ -12,6 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 PYTHON = sys.executable
+ICON = ROOT / "packaging" / "jarvis.ico"
+
+
+def app_version() -> str:
+    namespace: dict[str, str] = {}
+    source = (ROOT / "backend" / "jarvis" / "__init__.py").read_text(encoding="utf-8")
+    exec(compile(source, "jarvis/__init__.py", "exec"), namespace)  # noqa: S102 - trusted repo file
+    return str(namespace.get("__version__", "0.0.0"))
 
 
 def run_pyinstaller(spec: Path) -> None:
@@ -60,6 +68,7 @@ def compile_native_installer(portable: Path, installer: Path) -> None:
         "/optimize+",
         "/platform:anycpu",
         f"/out:{installer}",
+        f"/win32icon:{ICON}",
         "/reference:System.dll",
         "/reference:System.Core.dll",
         "/reference:System.Windows.Forms.dll",
@@ -80,7 +89,8 @@ def compile_native_installer(portable: Path, installer: Path) -> None:
 
 
 def main() -> int:
-    print("[1/3] Building onedir app (no per-launch temp extraction)...", flush=True)
+    version = app_version()
+    print(f"[1/3] Building onedir JARVIS {version} app (no per-launch temp extraction)...", flush=True)
     run_pyinstaller(ROOT / "jarvis_app.spec")
     app_dir = DIST / "JARVIS"
     exe = app_dir / "JARVIS.exe"
@@ -88,11 +98,11 @@ def main() -> int:
         raise SystemExit(f"Expected app executable missing: {exe}")
 
     print("[2/3] Creating portable ZIP...", flush=True)
-    portable = DIST / "JARVIS-Portable-1.0.zip"
+    portable = DIST / f"JARVIS-Portable-{version}.zip"
     make_zip(app_dir, portable)
 
     print("[3/3] Compiling native no-temp Windows installer...", flush=True)
-    installer = DIST / "JARVIS-Setup-1.0.exe"
+    installer = DIST / f"JARVIS-Setup-{version}.exe"
     compile_native_installer(portable, installer)
     if not installer.is_file():
         raise SystemExit(f"Expected installer missing: {installer}")

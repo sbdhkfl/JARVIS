@@ -30,6 +30,7 @@ def test_defaults_bind_to_loopback() -> None:
     assert args.reload is False
     assert args.no_browser is False
     assert args.open_browser is False
+    assert args.app is False
 
 
 def test_browser_url_formats_ipv4_and_ipv6_loopback() -> None:
@@ -85,7 +86,9 @@ def test_frozen_executable_generates_ephemeral_client_token(monkeypatch) -> None
     monkeypatch.setattr(
         entrypoint,
         "_schedule_browser",
-        lambda url, *, token=None: captured.update(browser=(url, token)),
+        lambda url, *, token=None, app_window=False: captured.update(
+            browser=(url, token), app_window=app_window
+        ),
     )
 
     assert main(["--port", "9123"]) == 0
@@ -94,6 +97,98 @@ def test_frozen_executable_generates_ephemeral_client_token(monkeypatch) -> None
     assert url == "http://127.0.0.1:9123/"
     assert token == env["JARVIS_CLIENT_TOKEN"]
     assert token is not None and len(token) >= 32
+    assert captured["app_window"] is False
+
+
+def test_app_mode_generates_a_token_and_requests_an_app_window(monkeypatch) -> None:
+    import jarvis.__main__ as entrypoint
+
+    env: dict[str, str] = {}
+    captured: dict = {}
+    monkeypatch.setattr(entrypoint.os, "environ", env)
+    monkeypatch.setattr(
+        entrypoint,
+        "load_settings",
+        lambda: Settings(client_token=env["JARVIS_CLIENT_TOKEN"], dev_mode=False),
+    )
+    monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: captured.update(uvicorn=kwargs))
+    monkeypatch.setattr(
+        entrypoint,
+        "_schedule_browser",
+        lambda url, *, token=None, app_window=False: captured.update(
+            browser=(url, token), app_window=app_window
+        ),
+    )
+
+    assert main(["--app", "--port", "9124"]) == 0
+    url, token = captured["browser"]
+    assert url == "http://127.0.0.1:9124/"
+    assert token == env["JARVIS_CLIENT_TOKEN"]
+    assert token is not None and len(token) >= 32
+    assert captured["app_window"] is True
+
+
+def test_app_mode_respects_explicit_token_and_dev_mode(monkeypatch) -> None:
+    import jarvis.__main__ as entrypoint
+
+    captured: dict = {}
+    env = {"JARVIS_DEV": "1"}
+    monkeypatch.setattr(entrypoint.os, "environ", env)
+    monkeypatch.setattr(entrypoint, "load_settings", lambda: Settings(dev_mode=True))
+    monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        entrypoint,
+        "_schedule_browser",
+        lambda url, *, token=None, app_window=False: captured.update(
+            browser=(url, token), app_window=app_window
+        ),
+    )
+    assert main(["--app", "--port", "9125"]) == 0
+    assert captured["browser"] == ("http://127.0.0.1:9125/", None)
+    assert captured["app_window"] is True
+    assert "JARVIS_CLIENT_TOKEN" not in env
+
+    configured = "configured-token-" + "x" * 24
+    env = {"JARVIS_CLIENT_TOKEN": configured}
+    captured.clear()
+    monkeypatch.setattr(entrypoint.os, "environ", env)
+    monkeypatch.setattr(entrypoint, "load_settings", lambda: Settings(client_token=configured))
+    assert main(["--app", "--port", "9126"]) == 0
+    assert captured["browser"] == ("http://127.0.0.1:9126/", None)
+    assert env["JARVIS_CLIENT_TOKEN"] == configured
+
+
+def test_open_browser_stays_a_regular_browser_tab(monkeypatch) -> None:
+    import jarvis.__main__ as entrypoint
+
+    captured: dict = {}
+    monkeypatch.setattr(entrypoint.os, "environ", {})
+    monkeypatch.setattr(entrypoint, "load_settings", lambda: Settings(dev_mode=True))
+    monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        entrypoint,
+        "_schedule_browser",
+        lambda url, *, token=None, app_window=False: captured.update(
+            browser=(url, token), app_window=app_window
+        ),
+    )
+    assert main(["--open-browser", "--port", "9127"]) == 0
+    assert captured["browser"] == ("http://127.0.0.1:9127/", None)
+    assert captured["app_window"] is False
+
+
+def test_app_mode_with_no_browser_does_not_open_a_window(monkeypatch) -> None:
+    import jarvis.__main__ as entrypoint
+
+    called: list = []
+    monkeypatch.setattr(entrypoint.os, "environ", {})
+    monkeypatch.setattr(entrypoint, "load_settings", lambda: Settings(dev_mode=True))
+    monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        entrypoint, "_schedule_browser", lambda *args, **kwargs: called.append(True)
+    )
+    assert main(["--app", "--no-browser", "--port", "9128"]) == 0
+    assert called == []
 
 
 def test_no_browser_suppresses_dashboard_launch(monkeypatch) -> None:

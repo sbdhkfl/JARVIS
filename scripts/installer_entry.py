@@ -1,4 +1,4 @@
-"""JARVIS 1.0 setup wizard and installer.
+"""JARVIS 2.0 setup wizard and installer.
 
 Installs the onedir JARVIS app into a permanent per-user folder, creates Start Menu/Desktop
 shortcuts, registers an uninstall entry and optionally launches the app. The installed app runs
@@ -19,7 +19,7 @@ from pathlib import Path
 
 APP_NAME = "JARVIS"
 APP_VERSION = "2.0.0"
-APP_DISPLAY = "JARVIS 1.0"
+APP_DISPLAY = "JARVIS 2.0"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -399,7 +399,7 @@ def run_gui(archive: Path) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="JARVIS-Setup-1.0")
+    parser = argparse.ArgumentParser(prog="JARVIS-Setup-2.0")
     parser.add_argument("--silent", action="store_true", help="install without the wizard")
     parser.add_argument("--dir", default=None, help="install directory for silent install")
     parser.add_argument("--payload", default=None, help=argparse.SUPPRESS)

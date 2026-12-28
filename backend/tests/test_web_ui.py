@@ -53,6 +53,22 @@ def test_dashboard_is_served_at_root_without_external_assets(tmp_path: Path) -> 
     assert "Artifacts" in html
 
 
+def test_dashboard_consumes_the_packaged_app_launch_token(tmp_path: Path) -> None:
+    """The desktop app opens `/#token=<run token>`; the cockpit must unlock and scrub it."""
+    app = create_app(
+        settings=Settings(requests_per_minute=10_000, providers_file=str(tmp_path / "p.json"))
+    )
+    with TestClient(app) as client:
+        html = client.get("/").text
+
+    assert "function consumeLaunchToken()" in html
+    assert 'params.get("token")' in html
+    assert 'sessionStorage.setItem("jarvis_token", token)' in html
+    assert "history.replaceState" in html
+    # Consumed before the first API call, so the cockpit is already unlocked when it bootstraps.
+    assert html.index("try { consumeLaunchToken(); }") < html.index("try { await bootstrap(); }")
+
+
 def test_dashboard_falls_back_to_pyinstaller_bundle_location(
     tmp_path: Path, monkeypatch
 ) -> None:

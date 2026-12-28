@@ -5041,10 +5041,30 @@ select.input option { background: #0b1322; color: var(--text); }
     }
     if (route.view !== state.view || leavingConversation) navigate(route.view);
   }
+  // The packaged app (and `jarvis --app`) opens the cockpit with `#token=<one-time token>` so the
+  // window unlocks itself. Consume it before routing, persist it for the session and scrub the URL.
+  function consumeLaunchToken() {
+    const hash = location.hash || "";
+    if (!hash) return;
+    const qIndex = hash.indexOf("?");
+    const raw = qIndex >= 0 ? hash.slice(qIndex + 1) : hash.replace(/^#/, "");
+    if (!raw || raw.indexOf("token=") < 0) return;
+    const params = new URLSearchParams(raw);
+    if (!params.has("token")) return;
+    const token = (params.get("token") || "").trim();
+    if (token) {
+      state.token = token;
+      try { sessionStorage.setItem("jarvis_token", token); } catch (_) {}
+    }
+    const base = qIndex >= 0 ? hash.slice(0, qIndex) : "";
+    const clean = base && base !== "#" ? base : "#/home";
+    try { history.replaceState(null, "", location.pathname + location.search + clean); } catch (_) { location.hash = clean; }
+  }
   let booted = false;
   async function boot() {
     if (booted) return;
     booted = true;
+    try { consumeLaunchToken(); } catch (_) {}
     try { initBackground(); } catch (_) {}
     updateClock();
     setInterval(updateClock, 1000);

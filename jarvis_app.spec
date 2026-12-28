@@ -36,6 +36,8 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="JARVIS",
+    icon=str(root / "packaging" / "jarvis.ico"),
+    version=str(root / "packaging" / "version_info.txt"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

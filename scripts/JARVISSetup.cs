@@ -37,7 +37,7 @@ namespace JarvisSetup
                 else if (arg == "--help" || arg == "/?")
                 {
                     MessageBox.Show(
-                        "Usage: JARVIS-Setup-1.0.exe [--silent] [--dir PATH]\n" +
+                        "Usage: JARVIS-Setup-2.0.exe [--silent] [--dir PATH]\n" +
                         "[--no-desktop-shortcut] [--no-start-menu-shortcut] [--no-registry] [--no-launch]",
                         "JARVIS Setup",
                         MessageBoxButtons.OK,
@@ -228,8 +228,8 @@ namespace JarvisSetup
                 @"Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS"))
             {
                 if (key == null) throw new InvalidOperationException("Could not create the uninstall registry key.");
-                key.SetValue("DisplayName", "JARVIS");
-                key.SetValue("DisplayVersion", "1.0.0");
+                key.SetValue("DisplayName", "JARVIS 2.0");
+                key.SetValue("DisplayVersion", "2.0.0");
                 key.SetValue("Publisher", "JARVIS");
                 key.SetValue("InstallLocation", installDir);
                 key.SetValue("DisplayIcon", exePath + ",0");
@@ -362,7 +362,7 @@ namespace JarvisSetup
             _startMenuShortcut = startMenuShortcut;
             _registry = registry;
             _launch = launch;
-            Text = "JARVIS Setup 1.0";
+            Text = "JARVIS Setup 2.0";
             ClientSize = new Size(560, 340);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;

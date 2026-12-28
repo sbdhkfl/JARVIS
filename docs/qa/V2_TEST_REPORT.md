@@ -21,7 +21,7 @@ This report records the automated and visual verification performed for the Mark
 |---|---|---|
 | Lint | `python -m ruff check backend` | **All checks passed!** (exit 0) |
 | Type check | `mypy backend/jarvis` | **Success: no issues found in 36 source files** (exit 0) |
-| Tests | `python -m pytest` | **339 passed in 55.45 s** (exit 0, Hypothesis 6.179.0 installed so the property tests run) |
+| Tests | `python -m pytest` | **339 passed in 55.45 s** (exit 0, Hypothesis 6.179.0 installed so the property tests run); **344 passed** after adding the desktop-app tests (§6.1) |
 | Cockpit build | `node <cockpit build script>` | `backend/jarvis/web/index.html` written, ~324 KB, combined JS syntax-checked |
 
 `pytest` includes `test_web_ui.py` (single-file cockpit contract: one inline `<script>`, no
@@ -47,7 +47,8 @@ environment could not see; they are fixed in the release:
 | `test_routing_respects_capability_constraints` / `test_ambiguous_model_with_capability_filter` failing once Hypothesis ran | The property tests had never executed: they asserted a duplicate-name `ValueError` on every provider (impossible for the first), constructed `Capability` without its required `evidence`, generated model ids containing `/` (which the routing grammar reserves for `provider/model`), and assumed the qualified reference always resolves even when the chosen provider lacks the required capability | Draw hygiene via `hypothesis.assume` (unique provider names), direct `supported is True` checks, model ids for bare-name routing exclude `/` and surrounding whitespace, qualified reference checked against the chosen provider's capabilities |
 
 Verified locally with Hypothesis 6.179.0: the 26 adversarial tests pass and the full suite
-reports **339 passed**, matching the 339 tests collected in CI (`python -m pytest`).
+reports **339 passed**, matching the 339 tests collected in CI (`python -m pytest`). The desktop-app
+tests added in §6.1 bring the local suite to **344 passed** (`ruff` clean, `mypy` clean).
 
 A second CI run (`52198470187`) went green for lint/type-check, docs, security and all three
 Windows test jobs, and surfaced one remaining cross-platform issue on Ubuntu and macOS:
@@ -126,11 +127,30 @@ Screenshots selected for the README are embedded there; all 30 are indexed in
 | `POST /api/v1/probe` | `{"ok":true,…,"latency_ms":…,"reply":"OK"}` |
 | Auth-enabled instance: `GET /api/v1/stats` without token | `401 unauthorized`; with bearer token `200` |
 
+## 6.1 Desktop app (JARVIS.exe, installer, `--app` mode)
+
+The packaged app is the Mark VII cockpit in a native window, not a web page: the frozen entry
+point starts the local server with a per-run bearer token and opens
+`http://127.0.0.1:<port>/#token=<token>` in a chromeless Edge/Chrome app window (`--app`,
+dedicated `browser-profile`, `--window-size=1440,940`). The cockpit consumes the token before its
+first API call, keeps it in `sessionStorage` and scrubs it from the URL.
+
+| Check | Result |
+|---|---|
+| `python scripts/build_installer.py` (PyInstaller 6.22.3, Python 3.13, `.NET csc.exe`) | `dist/JARVIS/JARVIS.exe` (842 files, 82.3 MB), `dist/JARVIS-Portable-2.0.0.zip` (41.2 MB), `dist/JARVIS-Setup-2.0.0.exe` (41.3 MB) |
+| EXE icon + version resource | reactor icon 16–256 px (`packaging/jarvis.ico`); `FileDescription` "JARVIS Mark VII - local-first AI cockpit", `FileVersion` 2.0.0, `ProductName` JARVIS |
+| `JARVIS.exe --port 8790 --no-browser` (isolated data dir) | `/health` → `{"status":"ok","version":"2.0.0"}`; `/` → 332,741 bytes with `MARK VII` and `consumeLaunchToken`; `/api/v1/tools` → 11 tools |
+| `JARVIS.exe --port 8791` (default launch, no `JARVIS_DEV`) | Edge app window spawned with `--app=http://127.0.0.1:8791/#token=<43-char token>`, `--user-data-dir=…/browser-profile`, `--window-size=1440,940`; the app window requested `GET /` → 200; `/api/v1/stats` with the launch token → 200, without → 401; closing/killing the window ended the server |
+| `JARVIS-Setup-2.0.0.exe --silent --dir <tmp> --no-launch --no-registry --no-desktop-shortcut --no-start-menu-shortcut` | exit 0; 843 files (82.3 MB) installed; installed `JARVIS.exe --port 8792 --no-browser` → `/health` ok v2.0.0, cockpit serves `MARK VII` |
+| Headless Chrome launch-token handoff (`check-token-url.mjs`, auth-enabled instance) | first load unlocked (no lock screen), `location.hash` scrubbed to `#/home`, token absent from the address bar, `sessionStorage` holds it, `/api/v1/stats` → 200; reload keeps the session; a clean tab without the token still shows the lock screen; zero console errors |
+| `python -m jarvis --app --port 9124` (source mode) | entrypoint tests: generates an ephemeral token, requests the app window, respects `JARVIS_DEV=1` / `JARVIS_CLIENT_TOKEN`; `--open-browser` stays a regular tab; `--app --no-browser` opens nothing |
+| Release assets | `JARVIS-Setup-2.0.0.exe` and `JARVIS-Portable-2.0.0.zip` attached to the `v2.0.0` GitHub release |
+
 ## 7. Release decision
 
-All required gates pass: lint, type check, 339 tests (including the Hypothesis property tests),
-cockpit build, headless UI verification, API smoke checks. The release is approved as
-**v2.0.0 (Mark VII)**.
+All required gates pass: lint, type check, 344 tests (including the Hypothesis property tests),
+cockpit build, headless UI verification, API smoke checks and the desktop app build/install/launch
+checks. The release is approved as **v2.0.0 (Mark VII)**.
 
 ### Known non-blocking observations
 

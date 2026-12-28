@@ -55,8 +55,9 @@ def _run_desktop() -> int:
 
 _redirect_windowed_streams()
 
-if len(sys.argv) > 1 and sys.argv[1] not in {"--desktop"}:
-    raise SystemExit(_run_server())
-if len(sys.argv) > 1:
+# Default: start the local server and open the Mark VII cockpit as a native app window.
+# `--desktop` opts into the legacy PySide6 shell (optional, ships only with the `desktop` extra).
+if len(sys.argv) > 1 and sys.argv[1] == "--desktop":
     sys.argv = sys.argv[:1]
-raise SystemExit(_run_desktop())
+    raise SystemExit(_run_desktop())
+raise SystemExit(_run_server())

@@ -81,6 +81,28 @@ peer projects ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
 - **Toasts, modal system** (focus trap, Esc, backdrop click), accessible icon buttons and
   dialogs.
 
+### Added — desktop app
+
+- **`JARVIS.exe` ships the Mark VII cockpit as a native app window.** The packaged entry point now
+  starts the local server (per-run bearer token, loopback only) and opens the cockpit in a
+  chromeless Edge/Chrome app window (`--app`, dedicated `browser-profile`, 1440×940) — no tabs, no
+  address bar; closing the window closes JARVIS. The legacy PySide6 shell stays available via
+  `JARVIS.exe --desktop` / `python -m jarvis.desktop`.
+- **One-time token handoff**: the app window opens `/#token=<token>`; the cockpit consumes the
+  token before its first API call, stores it in `sessionStorage` and scrubs it from the URL
+  (`history.replaceState`) — `consumeLaunchToken()` in the single-file cockpit.
+- **`python -m jarvis --app`** gives the same app-window experience from source (per-run token
+  unless `JARVIS_DEV=1` or `JARVIS_CLIENT_TOKEN` is set); `--open-browser` still opens a normal tab
+  and `--no-browser` runs headless.
+- **App icon and Windows version resource**: `packaging/jarvis.ico` (reactor, 16–256 px),
+  `packaging/jarvis.svg`, `packaging/jarvis.png`, `packaging/version_info.txt` (JARVIS 2.0.0,
+  "JARVIS Mark VII - local-first AI cockpit").
+- **Versioned installer and portable builds published as release assets**:
+  `JARVIS-Setup-2.0.0.exe` (per-user install, Start Menu + Desktop shortcuts, uninstall entry,
+  `--silent/--dir/--no-launch`, compiled with the built-in .NET `csc.exe`) and
+  `JARVIS-Portable-2.0.0.zip` (unzip and run). `scripts/build_installer.py` derives the artifact
+  names from `jarvis.__version__`.
+
 ### Changed
 
 - Version bumped to **2.0.0** (`jarvis.__version__`, `pyproject.toml`, desktop shell, installer
@@ -105,9 +127,10 @@ peer projects ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
 
 ### Tests
 
-- 339 tests passing (from 292), including new `test_mark_vii.py` coverage for assistant streaming,
+- 344 tests passing (from 292), including new `test_mark_vii.py` coverage for assistant streaming,
   approvals, memory capture, knowledge citations, agent/memory/knowledge/task CRUD, export, probe,
-  stats and workspace artifacts.
+  stats and workspace artifacts, plus `--app` mode / token-handoff tests in `test_server_entrypoint.py`
+  and `test_web_ui.py`.
 
 ## [1.0.0] — 2026-12-13
 

@@ -8,7 +8,7 @@
 
 ![Version](https://img.shields.io/badge/version-2.0.0-f5c451?style=for-the-badge)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-38d9ff?style=for-the-badge&logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-339%20passing-3ddc97?style=for-the-badge)
+![Tests](https://img.shields.io/badge/tests-344%20passing-3ddc97?style=for-the-badge)
 ![Local-first](https://img.shields.io/badge/local--first-loopback%20only-b388ff?style=for-the-badge&logo=shield&logoColor=white)
 ![Cockpit](https://img.shields.io/badge/cockpit-single%20file%20%C2%B7%20zero%20build-ff7a8a?style=for-the-badge)
 
@@ -157,12 +157,34 @@ Responsive layout with a mobile rail drawer, conversation drawer (≤ 920 px), r
 (≤ 1320 px) with a blurred backdrop, and a tablet layout — verified in headless Chrome at
 1440×920, 1120×820 and 390×844.
 
-### 🖥 Native Windows desktop shell
-The PySide6/Qt app in `backend/jarvis/desktop/` (`python -m jarvis.desktop`) opens a native
-Windows window and adds **voice** (push-to-talk + speak replies), **vision** (see-screen
-attachments), allow-listed **Windows skills** and **MCP servers** over stdio. Build the
-installer/portable ZIP with `scripts/build_installer.py` (`dist/` is generated, not committed).
-The Mark VII web cockpit is served from the same backend at `/`.
+### 🖥 It's a real desktop app
+
+JARVIS ships as a downloadable Windows app, not just a web page:
+
+| Download (release assets) | What it is |
+|---|---|
+| **`JARVIS-Setup-2.0.0.exe`** | Native Windows installer — installs per-user (no admin), creates Start Menu + Desktop shortcuts and an uninstall entry, optionally launches JARVIS. Flags: `--silent`, `--dir PATH`, `--no-launch`. |
+| **`JARVIS-Portable-2.0.0.zip`** | Unzip anywhere and run `JARVIS.exe` — nothing is written outside your user data folder. |
+
+What happens when you launch `JARVIS.exe`:
+
+1. The backend starts on loopback (`127.0.0.1`, loopback-only is enforced) with a **per-run
+   bearer token** generated at launch; data lives in `%LOCALAPPDATA%\JARVIS`.
+2. The Mark VII cockpit opens in a **chromeless native app window** (Edge/Chrome `--app` mode with
+   its own profile, reactor icon and 1440×940 window) — no tabs, no address bar.
+3. The window receives the one-time token via `#token=…`, unlocks itself, scrubs the token from
+   the URL and keeps it in `sessionStorage` for that session only. Closing the window closes JARVIS.
+
+The same experience from source: `python -m jarvis --app` (app window), `--open-browser` (normal
+tab), `--no-browser` (headless server). No PySide6 required.
+
+**Build it yourself** (Windows): `pip install -e ".[build]"` then `python scripts/build_installer.py`
+— it runs PyInstaller on `jarvis_app.spec` (icon in `packaging/jarvis.ico`) and compiles the C#
+installer with the built-in .NET `csc.exe`. `dist/` is generated, never committed.
+
+The optional legacy **PySide6 shell** (`python -m jarvis.desktop`, or `JARVIS.exe --desktop`) still
+adds voice (push-to-talk + speak replies), vision (see-screen attachments), allow-listed Windows
+skills and MCP servers over stdio.
 
 ---
 
@@ -181,9 +203,14 @@ $env:JARVIS_DEV = "1"
 cd backend
 ..\.venv\Scripts\python.exe -m jarvis --port 8765
 # → open http://127.0.0.1:8765
+
+# Or launch it as a desktop app window (Edge/Chrome app mode, auto-unlocks with a per-run token):
+..\.venv\Scripts\python.exe -m jarvis --app --port 8765
 ```
 
-On macOS / Linux the same commands work with `.venv/bin/python`.
+On macOS / Linux the same commands work with `.venv/bin/python`. On Windows you can also grab
+`JARVIS-Setup-2.0.0.exe` or `JARVIS-Portable-2.0.0.zip` from the
+[releases page](https://github.com/sbdhkfl/JARVIS/releases/tag/v2.0.0) and skip Python entirely.
 
 ### Production mode (bearer token)
 
@@ -332,12 +359,12 @@ Read the full analysis, capability matrix and roadmap in [`docs/BENCHMARK.md`](d
 
 ```powershell
 # From the repository root
-python -m pytest                 # 339 tests (unit, API, SSE, scheduler, security, UI contract)
+python -m pytest                 # 344 tests (unit, API, SSE, scheduler, security, UI contract, app mode)
 ruff check backend               # lint
 mypy backend/jarvis              # type check (36 source files)
 ```
 
-- **339 tests passing** on Python 3.11–3.13 (CI matrix: Ubuntu, macOS, Windows).
+- **344 tests passing** on Python 3.11–3.13 (CI matrix: Ubuntu, macOS, Windows).
 - `ruff` clean · `mypy` clean.
 - **UI verified** with a dependency-free headless-Chrome driver: 30 screenshots across desktop,
   tablet and mobile viewports, live SSE streaming, approval flow, compare mode, auth lock/unlock,
@@ -355,7 +382,7 @@ Verification evidence for this release: [`docs/qa/V2_TEST_REPORT.md`](docs/qa/V2
 JARVIS/
 ├── backend/
 │   ├── jarvis/              # backend package (see architecture above)
-│   └── tests/               # 339 pytest tests
+│   └── tests/               # 344 pytest tests
 ├── docs/
 │   ├── api/v1.md            # API contract (v2.0.0)
 │   ├── architecture/        # module boundaries, agent protocol, data model, Mark VII deep dive
