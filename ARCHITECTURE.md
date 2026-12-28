@@ -41,7 +41,7 @@ backend/
       openai_compat.py       OpenAI wire format (NVIDIA, OpenAI, Ollama, LM Studio, vLLM, ...)
       gemini.py              native Google Gemini adapter
       registry.py            name -> provider, built from settings + provider settings file
-  tests/                     pytest suite (337 tests)
+  tests/                     pytest suite (339 tests)
 ```
 
 ## Request flow — legacy chat

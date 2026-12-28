@@ -21,7 +21,7 @@ This report records the automated and visual verification performed for the Mark
 |---|---|---|
 | Lint | `python -m ruff check backend` | **All checks passed!** (exit 0) |
 | Type check | `mypy backend/jarvis` | **Success: no issues found in 36 source files** (exit 0) |
-| Tests | `python -m pytest` | **337 passed in 53.54 s** (exit 0) |
+| Tests | `python -m pytest` | **339 passed in 55.45 s** (exit 0, Hypothesis 6.179.0 installed so the property tests run) |
 | Cockpit build | `node <cockpit build script>` | `backend/jarvis/web/index.html` written, ~324 KB, combined JS syntax-checked |
 
 `pytest` includes `test_web_ui.py` (single-file cockpit contract: one inline `<script>`, no
@@ -33,6 +33,21 @@ Non-blocking test noise: the pre-existing `test_phase1_adversarial.py` lifespan 
 anyio "attached to a different loop" warnings when the scheduler task group is torn down inside
 Starlette's `TestClient` portal. They do not fail tests and existed for the scheduler test
 pattern used by the scheduler suite.
+
+### 2.1 CI follow-up fixes (2026-12-28)
+
+The first GitHub Actions run on the release commit (`52197226269`) failed on Linux/macOS and
+in the lint job. All three causes were pre-existing cross-platform issues that the local Windows
+environment could not see; they are fixed in the release:
+
+| CI failure | Root cause | Fix |
+|---|---|---|
+| `Lint & Type Check` (ubuntu, Python 3.12): `desktop/skills.py: Module has no attribute "windll" / "WINFUNCTYPE"` | `ctypes.windll` / `ctypes.WINFUNCTYPE` exist only on Windows; the desktop skills module referenced them directly | `_user32()` and `_enum_windows()` now resolve both via `getattr` and raise a clear `RuntimeError` on other platforms (behaviour on Windows is unchanged) |
+| All 9 `Test` jobs: `TypeError: text() got an unexpected keyword argument 'max_length'` while collecting `test_phase1_adversarial.py` | The property-test strategy passed `max_length=` instead of Hypothesis' `max_size=`; the file is skipped when Hypothesis is absent, so local dev runs never saw it | Corrected to `max_size=1000` |
+| `test_routing_respects_capability_constraints` / `test_ambiguous_model_with_capability_filter` failing once Hypothesis ran | The property tests had never executed: they asserted a duplicate-name `ValueError` on every provider (impossible for the first), constructed `Capability` without its required `evidence`, generated model ids containing `/` (which the routing grammar reserves for `provider/model`), and assumed the qualified reference always resolves even when the chosen provider lacks the required capability | Draw hygiene via `hypothesis.assume` (unique provider names), direct `supported is True` checks, model ids for bare-name routing exclude `/` and surrounding whitespace, qualified reference checked against the chosen provider's capabilities |
+
+Verified locally with Hypothesis 6.179.0: the 26 adversarial tests pass and the full suite
+reports **339 passed**, matching the 339 tests collected in CI (`python -m pytest`).
 
 ## 3. Cockpit build
 
@@ -106,8 +121,9 @@ Screenshots selected for the README are embedded there; all 30 are indexed in
 
 ## 7. Release decision
 
-All required gates pass: lint, type check, 337 tests, cockpit build, headless UI verification,
-API smoke checks. The release is approved as **v2.0.0 (Mark VII)**.
+All required gates pass: lint, type check, 339 tests (including the Hypothesis property tests),
+cockpit build, headless UI verification, API smoke checks. The release is approved as
+**v2.0.0 (Mark VII)**.
 
 ### Known non-blocking observations
 

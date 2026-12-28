@@ -105,7 +105,7 @@ peer projects ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
 
 ### Tests
 
-- 337 tests passing (from 292), including new `test_mark_vii.py` coverage for assistant streaming,
+- 339 tests passing (from 292), including new `test_mark_vii.py` coverage for assistant streaming,
   approvals, memory capture, knowledge citations, agent/memory/knowledge/task CRUD, export, probe,
   stats and workspace artifacts.
 

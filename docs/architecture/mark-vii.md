@@ -228,7 +228,7 @@ user-owned and never swept.
 | XSS in cockpit | Escape-first rendering, fixed Markdown whitelist, data-URI-only favicon, no remote assets |
 | Runaway automations | Scheduler guarded by enable flag + per-task non-overlap lock; each run is an ordinary approval-auto assistant run with bounded steps |
 
-## 13. Test coverage (337 tests)
+## 13. Test coverage (339 tests)
 
 - `test_mark_vii.py` — agentic SSE stream, tool loop + approvals, memory capture, knowledge
   citations, agents CRUD, memory CRUD, knowledge CRUD, tasks + scheduler, export, probe, stats,

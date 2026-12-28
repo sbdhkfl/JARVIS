@@ -23,7 +23,7 @@ from jarvis.routing import CapabilityError, ModelRouter, RouterError
 
 # Hypothesis is optional for property-based tests
 try:
-    from hypothesis import given
+    from hypothesis import assume, given
     from hypothesis import settings as hypothesis_settings
     from hypothesis import strategies as st
     HAS_HYPOTHESIS = True
@@ -98,10 +98,17 @@ if HAS_HYPOTHESIS:
         name: st.one_of(st.booleans(), st.none()) for name in CAPABILITY_NAMES
     })
 
+    # Bare model references are resolved by exact string match, except that any "/" makes the
+    # reference "provider/model" (routing grammar, ADR-003). Model ids drawn for bare-name routing
+    # properties therefore exclude "/" and surrounding whitespace, which the router strips.
+    _bare_model_id = st.text(min_size=1, max_size=20).filter(
+        lambda s: s.strip() == s and "/" not in s
+    )
+
     provider_with_capabilities = st.builds(
         lambda name, models, caps: (name, models, caps),
         name=st.text(min_size=1, max_size=20, alphabet=_category_characters("Ll", "Lu", "Nd")).filter(str.isalnum),
-        models=st.lists(st.text(min_size=1, max_size=20), min_size=1, max_size=5, unique=True),
+        models=st.lists(_bare_model_id, min_size=1, max_size=5, unique=True),
         caps=capability_dict_strategy,
     )
 
@@ -113,7 +120,7 @@ if HAS_HYPOTHESIS:
     run_message_strategy = st.builds(
         lambda role, text: {"role": role, "content": [{"type": "text", "text": text}]},
         role=st.sampled_from(["system", "user", "assistant", "tool"]),
-        text=st.text(min_size=1, max_length=1000),
+        text=st.text(min_size=1, max_size=1000),
     )
 
 
@@ -136,6 +143,26 @@ class FakeProviderForRouting:
 
 
 if HAS_HYPOTHESIS:
+    def _unique_provider_specs(providers):
+        """Build registry-valid provider tuples from a Hypothesis draw.
+
+        Drawn provider names are random text and may collide; the registry rejects duplicate
+        names at construction, so those draws are discarded as invalid input instead of being
+        treated as router behaviour.
+        """
+        seen: set[str] = set()
+        specs = []
+        for name, models, caps in providers:
+            if name in seen:
+                assume(False)
+            seen.add(name)
+            try:
+                ProviderRegistry([FakeProviderForRouting(name, tuple(models), caps)])
+            except ValueError:  # pragma: no cover - defensive: one provider cannot collide
+                assume(False)
+            specs.append((name, tuple(models), caps))
+        return specs
+
     @given(
         providers=st.lists(provider_with_capabilities, min_size=1, max_size=5),
         required=st.lists(st.sampled_from(CAPABILITY_NAMES), min_size=1, max_size=3, unique=True),
@@ -148,17 +175,14 @@ if HAS_HYPOTHESIS:
         capability filtering, so no single satisfying provider is guaranteed to be chosen; the
         property checked here is the safety one.
         """
-        fake_providers = []
-        for name, models, caps in providers:
-            # Drawn names are random text and may collide; duplicate names are rejected by the
-            # registry at construction (TASK constraint), so let pytest treat that as invalid input.
-            with pytest.raises(ValueError):
-                ProviderRegistry([*fake_providers, FakeProviderForRouting(name, tuple(models), caps)])
-            fake_providers = [*fake_providers, FakeProviderForRouting(name, tuple(models), caps)]
+        fake_providers = [
+            FakeProviderForRouting(name, models, caps)
+            for name, models, caps in _unique_provider_specs(providers)
+        ]
 
         registry = ProviderRegistry(fake_providers)
         router = ModelRouter(registry, Settings())
-        
+
         # Find a model that exists across providers
         all_models = set()
         for p in fake_providers:
@@ -180,7 +204,7 @@ if HAS_HYPOTHESIS:
         for p in providers_with_model:
             caps = p.capabilities(model)
             satisfies_all = all(
-                caps.get(name, Capability(supported=None, evidence=None)).supported is True
+                (record := caps.get(name)) is not None and record.supported is True
                 for name in required
             )
             if satisfies_all:
@@ -207,12 +231,11 @@ if HAS_HYPOTHESIS:
     @hypothesis_settings(max_examples=50, deadline=None)
     def test_ambiguous_model_with_capability_filter(providers, required):
         """Property: a model shared by several providers is never guessed, even with capabilities."""
-        fake_providers = []
-        for name, models, caps in providers:
-            with pytest.raises(ValueError):
-                ProviderRegistry([*fake_providers, FakeProviderForRouting(name, tuple(models), caps)])
-            fake_providers = [*fake_providers, FakeProviderForRouting(name, tuple(models), caps)]
-        
+        fake_providers = [
+            FakeProviderForRouting(name, models, caps)
+            for name, models, caps in _unique_provider_specs(providers)
+        ]
+
         # Ensure at least two providers share a model
         all_models = set()
         for p in fake_providers:
@@ -235,18 +258,23 @@ if HAS_HYPOTHESIS:
         
         # Check which providers with this model satisfy capabilities
         providers_with_model = [p for p in fake_providers if model in p.models()]
-        satisfying = [p for p in providers_with_model 
-                      if all(p.capabilities(model).get(name, Capability(supported=None)).supported is True 
-                             for name in required)]
+        satisfying = [
+            p for p in providers_with_model
+            if all(
+                (record := p.capabilities(model).get(name)) is not None and record.supported is True
+                for name in required
+            )
+        ]
         
         # Any number of satisfying providers: the bare model stays ambiguous (ADR-003).
         with pytest.raises(RouterError):
             router.resolve(model, required)
-        # A qualified provider/model resolves; capability checking still applies to that choice.
-        reference = f"{providers_with_model[0].name}/{model}"
-        if satisfying:
+        # A qualified provider/model is honoured; capability checking still applies to that choice.
+        chosen = providers_with_model[0]
+        reference = f"{chosen.name}/{model}"
+        if chosen in satisfying:
             provider, _model_id = router.resolve(reference, required)
-            assert provider is providers_with_model[0]
+            assert provider is chosen
         else:
             with pytest.raises(CapabilityError):
                 router.resolve(reference, required)

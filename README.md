@@ -8,7 +8,7 @@
 
 ![Version](https://img.shields.io/badge/version-2.0.0-f5c451?style=for-the-badge)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-38d9ff?style=for-the-badge&logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-337%20passing-3ddc97?style=for-the-badge)
+![Tests](https://img.shields.io/badge/tests-339%20passing-3ddc97?style=for-the-badge)
 ![Local-first](https://img.shields.io/badge/local--first-loopback%20only-b388ff?style=for-the-badge&logo=shield&logoColor=white)
 ![Cockpit](https://img.shields.io/badge/cockpit-single%20file%20%C2%B7%20zero%20build-ff7a8a?style=for-the-badge)
 
@@ -332,12 +332,12 @@ Read the full analysis, capability matrix and roadmap in [`docs/BENCHMARK.md`](d
 
 ```powershell
 # From the repository root
-python -m pytest                 # 337 tests (unit, API, SSE, scheduler, security, UI contract)
+python -m pytest                 # 339 tests (unit, API, SSE, scheduler, security, UI contract)
 ruff check backend               # lint
 mypy backend/jarvis              # type check (36 source files)
 ```
 
-- **337 tests passing** on Python 3.11–3.13 (CI matrix: Ubuntu, macOS, Windows).
+- **339 tests passing** on Python 3.11–3.13 (CI matrix: Ubuntu, macOS, Windows).
 - `ruff` clean · `mypy` clean.
 - **UI verified** with a dependency-free headless-Chrome driver: 30 screenshots across desktop,
   tablet and mobile viewports, live SSE streaming, approval flow, compare mode, auth lock/unlock,
@@ -355,7 +355,7 @@ Verification evidence for this release: [`docs/qa/V2_TEST_REPORT.md`](docs/qa/V2
 JARVIS/
 ├── backend/
 │   ├── jarvis/              # backend package (see architecture above)
-│   └── tests/               # 337 pytest tests
+│   └── tests/               # 339 pytest tests
 ├── docs/
 │   ├── api/v1.md            # API contract (v2.0.0)
 │   ├── architecture/        # module boundaries, agent protocol, data model, Mark VII deep dive

@@ -20,7 +20,7 @@
 - Version bumped to 2.0.0 across package, pyproject, desktop shell and installer entry.
 - Docs: README, CHANGELOG, docs/api/v1.md, docs/BENCHMARK.md (17 projects researched, 10-peer
   matrix), docs/architecture/mark-vii.md, docs/screenshots/ (30 captures), V2_TEST_REPORT.md.
-- Verification: ruff clean, mypy clean (36 files), 337 tests passing, headless Chrome UI run
+- Verification: ruff clean, mypy clean (36 files), 339 tests passing, headless Chrome UI run
   with zero console errors across desktop/tablet/mobile, live approval + compare + auth flows.
 
 ## 2026-12-17 — v0.0.1 desktop app build

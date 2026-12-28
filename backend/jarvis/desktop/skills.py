@@ -437,14 +437,22 @@ class McpClient:
 
 
 def _user32() -> Any:
-    return ctypes.windll.user32
+    # `ctypes.windll` only exists on Windows; resolve it dynamically so the module
+    # imports (and type-checks) cleanly on Linux/macOS.
+    user32 = getattr(getattr(ctypes, "windll", None), "user32", None)
+    if user32 is None:
+        raise RuntimeError("Windows user32 API is not available on this platform")
+    return user32
 
 
 def _enum_windows() -> list[tuple[int, str]]:
     windows: list[tuple[int, str]] = []
     user32 = _user32()
+    winfunctype = getattr(ctypes, "WINFUNCTYPE", None)
+    if winfunctype is None:
+        raise RuntimeError("Windows ctypes callbacks are not available on this platform")
 
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    @winfunctype(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
     def callback(hwnd: int, lparam: int) -> bool:
         del lparam
         if not user32.IsWindowVisible(hwnd):
