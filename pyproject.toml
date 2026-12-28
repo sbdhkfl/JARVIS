@@ -8,7 +8,7 @@ version = "2.0.0"
 description = "JARVIS Mark VII — local-first AI cockpit with streaming agent chat, RAG knowledge, memory vault, automations, artifacts and a native Windows desktop app"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi>=0.115",
+    "fastapi>=0.168.4",
     "uvicorn[standard]>=0.30",
     "httpx>=0.27",
     "pydantic>=2.11",
